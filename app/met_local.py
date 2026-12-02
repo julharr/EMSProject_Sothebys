@@ -12,7 +12,6 @@ import argparse
 import csv
 import re
 import sqlite3
-import sys
 import time
 
 import requests
@@ -55,7 +54,7 @@ def download(url=CSV_URL, path=CSV_PATH):
 def build_index(path=CSV_PATH):
     """Load objects that have a credit line into SQLite (plus a full-text index when available)."""
     db.init()
-    csv.field_size_limit(sys.maxsize)
+    csv.field_size_limit(2**31 - 1)          # sys.maxsize overflows a C long on Windows
     with db.connect() as conn:
         conn.execute("DROP TABLE IF EXISTS met_fts")
         conn.execute("DROP TABLE IF EXISTS met_objects")
