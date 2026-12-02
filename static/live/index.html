@@ -796,7 +796,8 @@ function openPerson(id){
       <h4>Tags</h4>
       <div class="tags">${shownTags(t).map(tagHtml).join("")}${t.markers.map(tagHtml).join("")}${!shownTags(t).length&&!t.markers.length?`<span class="note">No tags from free sources yet.</span>`:""}</div>
       ${t.below.length?`<p class="note" style="margin:8px 0 0">Below the net-worth bar: ${t.below.map(x=>esc(x.label)).join(", ")}</p>`:""}`
-    : `<h4>Bio</h4><p class="stop-note">Consignment signal: the desk records only the item, the person and the story summary, so no bio or tags are researched. Open the profile builder to research this person anyway.</p>`;
+    : p.short_bio ? `<h4>Bio</h4>${bioBlock(p)}<p class="note" style="margin:10px 0 0">Consignment signal: no tags are researched. Open the profile builder to research this person further.</p>`
+    : `<h4>Bio</h4><p class="stop-note">Consignment signal: the desk records only the item, the person and the story summary${p.wiki_pending?". Looking for a Wikipedia page in the background":", and no Wikipedia page was found"}. Open the profile builder to research this person anyway.</p>`;
   $("#modal").innerHTML = `
     <div class="m-head">
       <button class="m-close" id="mClose" aria-label="Close">&times;</button>

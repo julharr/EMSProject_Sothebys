@@ -28,16 +28,32 @@ def name_key(name):
     return re.sub(r"\s+", " ", name.strip().lower())
 
 
-def profile(name, role=None):
+MISS_RETRY_DAYS = 7
+
+
+def _stale_miss(cached):
+    """A cached 'no page found' is retried after a week (pages get created, earlier lookups can misfire)."""
+    if cached.get("found") or cached.get("not_person"):
+        return False
+    when = cached.get("checked_at")
+    if not when:
+        return True                      # misses cached before this rule: retry once
+    from datetime import datetime, timezone
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(when)).days >= MISS_RETRY_DAYS
+
+
+def profile(name, role=None, retry_miss=False):
     key = name_key(name)
     cached = db.get_person(key)
-    if cached is not None:
+    if cached is not None and not ((retry_miss and not cached.get("found")) or _stale_miss(cached)):
         return {**cached, "role": role}
     try:
         data = _lookup(name)
     except requests.RequestException as e:
         log.warning("lookup failed for %s: %s", name, e)
         return {"name": name, "role": role, "found": False, "error": "Lookup service unreachable"}
+    if not data.get("found"):
+        data["checked_at"] = db.now_iso()
     db.put_person(key, data)
     return {**data, "role": role}
 
@@ -48,13 +64,26 @@ def _get(url, **params):
     return r.json()
 
 
+def _summary(title):
+    try:
+        return _get(WIKI_SUMMARY + requests.utils.quote(title.replace(" ", "_"), safe=""))
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404:
+            return None
+        raise
+
+
 def _lookup(name):
-    hits = _get(WIKI_API, action="query", list="search", srsearch=name, srlimit=3, format="json")
-    for hit in hits.get("query", {}).get("search", [])[:3]:
-        title = hit["title"]
+    # The page titled with the exact name first ("Hayden Panettiere"), then the top search results.
+    hits = _get(WIKI_API, action="query", list="search", srsearch=name, srlimit=5, format="json")
+    titles = [name] + [h["title"] for h in hits.get("query", {}).get("search", [])[:5] if h["title"] != name]
+    for title in titles:
         if not _name_matches(name, title):
             continue
-        summary = _get(WIKI_SUMMARY + requests.utils.quote(title.replace(" ", "_"), safe=""))
+        summary = _summary(title)
+        if not summary:
+            continue
+        title = ((summary.get("titles") or {}).get("normalized") or summary.get("title") or title).replace("_", " ")  # follows redirects ("Hayden Panetierre" -> the real page)
         qid = summary.get("wikibase_item")
         if not qid or summary.get("type") == "disambiguation":
             continue

@@ -263,6 +263,14 @@ def stories_and_people():
                 out[pid].update(prof)
             else:
                 out[pid]["pending"] = True
+        else:
+            # Consignment signals: no tag research, but show who the person is when Wikipedia knows them.
+            wiki = db.get_person(name_key(p["name"]))
+            if wiki is None:
+                out[pid]["wiki_pending"] = True
+            elif wiki.get("found"):
+                out[pid].update({"short_bio": short_bio(wiki.get("bio")), "bio_facts": bio_facts(wiki),
+                                 "wikipedia_url": wiki.get("wikipedia_url")})
     return stories, out
 
 
@@ -411,6 +419,7 @@ def profile_for_name(name):
     pid = "p:" + name_key(name)
     texts = [f"{s['headline']}. {s['summary']}" for s in stories if s["person"] == pid]
     if not config.DEMO_MODE:
+        enrich.profile(name, retry_miss=True)      # typed by hand: never trust an old "not found"
         fetch_sources(name)
     prof = profile_from_cache(name, texts) or build_tags(name, {"found": False}, {"credits": []}, {"credits": []}, texts, None)
     base = people.get(pid, {"name": name, "role": "Entered by hand", "signal": "buy"})
@@ -424,12 +433,21 @@ def _due():
     return [p["name"] for p in people.values() if p.get("pending")]
 
 
+def _bio_due():
+    """Consignment-signal people still without a Wikipedia lookup (bio only; no tag research)."""
+    _, people = stories_and_people()
+    return [p["name"] for p in people.values() if p["signal"] == "consign" and p.get("wiki_pending")]
+
+
 def _worker():
     while True:
         try:
             for name in _due()[:config.PROFILES_PER_PULL]:
                 fetch_sources(name)
                 time.sleep(1)       # be polite to free public APIs
+            for name in _bio_due()[:config.PROFILES_PER_PULL]:
+                enrich.profile(name)
+                time.sleep(1)
         except Exception:           # never let a bad lookup kill the worker
             log.exception("profile worker error")
         time.sleep(60)
