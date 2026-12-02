@@ -413,6 +413,32 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
     }
 
 
+def _title_case(name):
+    """'mary-kate o'neil mcdonald' -> "Mary-Kate O'Neil McDonald" (used when no source knows the name)."""
+    def cap(w):
+        w = "-".join(x[:1].upper() + x[1:] for x in w.split("-"))
+        w = re.sub(r"^(O['’])([a-z])", lambda m: m.group(1) + m.group(2).upper(), w)
+        return re.sub(r"^(Mc)([a-z])", lambda m: m.group(1) + m.group(2).upper(), w)
+    particles = {"de", "da", "van", "von", "der", "den", "del", "di", "du", "la", "le", "bin", "al"}
+    words = name.split()
+    return " ".join(w if (i and w in particles) else cap(w) for i, w in enumerate(words))
+
+
+def display_name(name):
+    """The spelling and capitalization the sources use: Wikipedia's title ('lebron james' -> 'LeBron James'),
+    else the Forbes list's, else the name as typed (title-cased if typed all in lower case)."""
+    same = lambda other: _tokens(other) == _tokens(name)
+    wiki = db.get_person(name_key(name)) or {}
+    title = re.sub(r"\s*\(.*?\)\s*$", "", wiki.get("name") or "")
+    if wiki.get("found") and title and same(title):
+        return title
+    fb = rtb.cached(name) if config.RTB_ENABLED else None
+    fb_name = re.sub(r"\s*&\s*family\b.*$", "", (fb or {}).get("name") or "", flags=re.I)
+    if fb_name and same(fb_name):
+        return fb_name
+    return _title_case(name) if name == name.lower() else name
+
+
 def profile_for_name(name):
     """Profile builder request: fetch (or reuse) free source data, then tag. May take a few seconds."""
     stories, people = stories_and_people()
@@ -422,7 +448,9 @@ def profile_for_name(name):
         enrich.profile(name, retry_miss=True)      # typed by hand: never trust an old "not found"
         fetch_sources(name)
     prof = profile_from_cache(name, texts) or build_tags(name, {"found": False}, {"credits": []}, {"credits": []}, texts, None)
-    base = people.get(pid, {"name": name, "role": "Entered by hand", "signal": "buy"})
+    base = people.get(pid, {"name": display_name(name), "role": "Entered by hand", "signal": "buy"})
+    if base["name"] == base["name"].lower():
+        base = {**base, "name": display_name(base["name"])}
     return pid, {**base, **prof, "pending": False}
 
 

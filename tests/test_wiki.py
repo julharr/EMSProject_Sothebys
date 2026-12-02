@@ -48,3 +48,21 @@ class WikiLookupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisplayNameTests(unittest.TestCase):
+    def setUp(self):
+        db.init()
+
+    def test_wikipedia_capitalization_wins(self):
+        from app import live
+        db.put_person("lebron james", {"name": "LeBron James", "found": True})
+        self.assertEqual(live.display_name("lebron james"), "LeBron James")
+        db.put_person("michael jordan", {"name": "Michael Jordan (basketball)", "found": True})
+        self.assertEqual(live.display_name("michael jordan"), "Michael Jordan")
+
+    def test_fallback_title_case(self):
+        from app import live
+        self.assertEqual(live.display_name("mary-kate o'neil mcdonald"), "Mary-Kate O'Neil McDonald")
+        self.assertEqual(live.display_name("ludwig van beethoven"), "Ludwig van Beethoven")
+        self.assertEqual(live.display_name("Jane DOE"), "Jane DOE")        # typed with capitals: left alone
