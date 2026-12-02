@@ -34,6 +34,9 @@ without spending requests. "Pull now" simulates the next pull.
     their net worth. Checked every 10 minutes, with the last 3 days of filings read on first start.
     The SEC asks for an email in the User-Agent, so set `CONTACT=you@example.com` in `.env`.
 
+  To see whether each free source answers from your computer (without using NewsAPI requests), run
+  `python3 -m app.check_sources`.
+
   For The Met, a local copy of its Open Access dataset ([metmuseum/openaccess](https://github.com/metmuseum/openaccess),
   CC0, ~340 MB) is faster and searches credit lines directly: run `python3 -m app.met_local` once (or
   `python3 -m app.met_local --csv path/to/MetObjects.csv` if you already cloned it with `git lfs clone`).

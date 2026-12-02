@@ -10,6 +10,7 @@ per name in SQLite, misses included, so each person is looked up once.
 """
 import logging
 import re
+from datetime import datetime, timezone
 
 import requests
 
@@ -18,7 +19,8 @@ from .enrich import UA, name_key
 
 log = logging.getLogger(__name__)
 
-MET_SEARCH = "https://collectionapi.metmuseum.org/public/collection/v1/search"
+# v1/search was retired on 2026-10-01 (it now answers 410 Gone); search moved to v1.1, objects stay on v1.
+MET_SEARCH = "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
 MET_OBJECT = "https://collectionapi.metmuseum.org/public/collection/v1/objects/"
 CLEVELAND = "https://openaccess-api.clevelandart.org/api/artworks/"
 HARVARD = "https://api.harvardartmuseums.org/object"
@@ -67,16 +69,37 @@ def _kind(credit):
     return "credited"
 
 
+MISS_RETRY_DAYS = 30
+
+
+def _describe(e):
+    """A short, readable reason for a failed request (shown in the profile builder)."""
+    r = getattr(e, "response", None)
+    if r is not None:
+        hint = {401: "key missing or wrong", 403: "refused (blocked or bad key)", 404: "address not found",
+                410: "this API address was retired", 429: "rate limited, try later"}.get(r.status_code, "")
+        return f"HTTP {r.status_code}" + (f": {hint}" if hint else "")
+    if isinstance(e, requests.Timeout):
+        return "timed out"
+    if isinstance(e, requests.ConnectionError):
+        return "could not connect (offline, firewall or proxy?)"
+    return type(e).__name__
+
+
 def _cached(prefix, name, fetch):
     key = f"{prefix}:{name_key(name)}"
     hit = db.get_person(key)
     if hit is not None:
-        return hit
+        when = hit.get("checked_at")
+        stale = not hit.get("credits") and (not when or (datetime.now(timezone.utc) - datetime.fromisoformat(when)).days >= MISS_RETRY_DAYS)
+        if not stale:
+            return hit
     try:
         data = fetch(name)
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         log.warning("%s lookup failed for %s: %s", prefix, name, e)
-        return {"error": "Service unreachable", "credits": []}
+        return {"error": f"Lookup failed: {_describe(e)}", "credits": []}
+    data["checked_at"] = db.now_iso()
     db.put_person(key, data)
     return data
 
@@ -107,6 +130,8 @@ def met(name):
 def cleveland(name):
     def fetch(n):
         rows = (_get(CLEVELAND, credit=n, limit=MAX_OBJECTS) or {}).get("data") or []
+        if not rows:   # fall back to a full-text search, then keep only credit lines that name them
+            rows = (_get(CLEVELAND, q=n, limit=50) or {}).get("data") or []
         credits = [{"museum": "Cleveland Museum of Art", "title": r.get("title"), "department": r.get("department"),
                     "credit": r.get("creditline"), "kind": _kind(r.get("creditline")), "url": r.get("url")}
                    for r in rows if _names_person(r.get("creditline"), n)]
