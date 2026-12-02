@@ -147,5 +147,12 @@ class MetLocalTests(unittest.TestCase):
         self.assertTrue(got["local"])
         self.assertEqual(sorted(c["title"] for c in got["credits"]), ["Bowl", "Street"])
         self.assertEqual({c["kind"] for c in got["credits"]}, {"donor", "lender"})
+        # the profile shows them even when an old, empty API result was cached first
+        db.put_person("jane roe", {"name": "Jane Roe", "found": False})
+        db.put_person("met:jane roe", {"credits": []})
+        prof = live.profile_from_cache("Jane Roe", [])
+        self.assertEqual(len(prof["credits"]), 2)
+        self.assertTrue(any("Gift of Jane and John Roe" in x for x in prof["find"]["met"]))
         with db.connect() as c:                                    # leave other tests on the API path
             c.execute("DROP TABLE IF EXISTS met_fts"); c.execute("DROP TABLE IF EXISTS met_objects")
+            c.execute("DELETE FROM people WHERE name_key IN ('met:jane roe', 'jane roe')")

@@ -112,7 +112,9 @@ def met(name):
                     "department": o["department"] + (f" ({o['classification']})" if (o.get("classification") or "").lower() in ("photographs", "prints") else ""),
                     "credit": o["credit"], "kind": _kind(o["credit"]), "url": o["url"]}
                    for o in met_local.search(name) if _names_person(o["credit"], name)][:MAX_OBJECTS]
-        return {"credits": credits, "local": True}
+        data = {"credits": credits, "local": True, "checked_at": db.now_iso()}
+        db.put_person(f"met:{name_key(name)}", data)        # profiles read the cache, so keep it in step
+        return data
 
     def fetch(n):
         ids = (_get(MET_SEARCH, q=f'"{n}"') or {}).get("objectIDs") or []

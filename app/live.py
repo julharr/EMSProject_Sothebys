@@ -285,6 +285,9 @@ def profile_from_cache(name, story_texts):
     wiki, met, cma, ham = _cached_sources(name)
     if wiki is None:          # not looked up yet
         return None
+    from . import met_local
+    if met_local.available():  # local Met copy: always search it (fast), so old API misses don't linger
+        met = museums.met(name)
     return build_tags(name, wiki, met or {"credits": []}, cma or {"credits": []}, story_texts, ham)
 
 
