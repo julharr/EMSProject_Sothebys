@@ -50,7 +50,10 @@ without spending requests. "Pull now" simulates the next pull.
   `Sothebys_Top_Sales_Events_2026-27.xlsx`; edit the `EVENTS` list in the page to change them). Select
   an event to rank the desk's people by collecting tags in the event's categories, matching markers and
   location, with consignment leads whose items fit upcoming sales.
-- **`/concept`** — the same layout with dummy data, for demos.
+- **`/concept`** — the live page's exact template with fictional people and stories, for demos. It is
+  one self-contained file (`static/concept/index.html`) that opens without the server. It is generated:
+  after changing `static/live/index.html`, run `python3 tools/build_concept.py` (the fictional data is in
+  `static/concept/demo_data.js`).
 - **`/desk`** — the first Signal Desk layout (lead scores, AI researcher).
 - **`/classic`** — the original single table of every article.
 
