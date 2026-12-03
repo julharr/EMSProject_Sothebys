@@ -350,7 +350,14 @@ footer button{background:none;border:0;color:var(--ink-3);text-decoration:underl
 <main>
   <!-- OVERVIEW -->
   <section class="page active" id="page-overview">
-    <div class="note" id="briefDate" style="margin-bottom:10px"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <div class="note" id="briefDate"></div>
+      <div class="seg src-seg" role="group" aria-label="Story source">
+        <button data-src="all" aria-pressed="true">News + SEC</button>
+        <button data-src="news" aria-pressed="false">NewsAPI only</button>
+        <button data-src="sec" aria-pressed="false">SEC EDGAR only</button>
+      </div>
+    </div>
     <p class="brief" id="briefText"></p>
     <div class="kpis" id="kpis"></div>
 
@@ -391,6 +398,11 @@ footer button{background:none;border:0;color:var(--ink-3);text-decoration:underl
         <button data-type="all" aria-pressed="true">All</button>
         <button data-type="consign" aria-pressed="false">Consignment</button>
         <button data-type="buy" aria-pressed="false">Buy</button>
+      </div>
+      <div class="seg src-seg" role="group" aria-label="Story source">
+        <button data-src="all" aria-pressed="true">News + SEC</button>
+        <button data-src="news" aria-pressed="false">NewsAPI only</button>
+        <button data-src="sec" aria-pressed="false">SEC EDGAR only</button>
       </div>
       <input class="search" id="feedSearch" type="search" placeholder="Search people, items, stories" aria-label="Search the feed">
       <select class="sel" id="tagFilter" aria-label="Filter by tag"><option value="">All tags</option></select>
@@ -588,11 +600,24 @@ const SRC_LABEL = Object.fromEntries(SOURCES.map(s=>[s.k,s.label]));
    ===================================================================== */
 let NOW = new Date();
 let PEOPLE = {}, STORIES = [], LIVE = {demo:false, stats:{}}, STATUS = null;
+let ALL_STORIES = [];
+/* Story source filter: both (default), NewsAPI only, or SEC EDGAR (Form 4) only. */
+let SRC_FILTER = null;                       // read from saved settings on first use
+const isSec = s => /^SEC EDGAR/i.test(s.source||"");
 function ingest(data){
   NOW = new Date(); LIVE = data;
-  PEOPLE = data.people || {};
+  ALL_STORIES = (data.stories||[]).map(s=>({...s, pulled:new Date(s.pulled), published:new Date(s.published)})).sort((a,b)=>b.pulled-a.pulled);
+  applySourceFilter();
+}
+function applySourceFilter(){
+  if(SRC_FILTER===null) SRC_FILTER = store.get("srcFilter","all");
+  STORIES = ALL_STORIES.filter(s => SRC_FILTER==="all" || (SRC_FILTER==="sec") === isSec(s));
+  // People shown: those with a story under the filter, plus anyone already tracked, exported or built by hand.
+  const keep = new Set([...STORIES.map(s=>s.person), ...Object.keys(PIPE||{}), ...(EXPORT||[]), ...Object.keys(CUSTOM||{})]);
+  PEOPLE = {};
+  Object.entries(LIVE.people||{}).forEach(([id,p])=>{ if(keep.has(id)) PEOPLE[id]=p; });
   Object.entries(CUSTOM||{}).forEach(([id,p])=>{ if(!PEOPLE[id]) PEOPLE[id]=p; });
-  STORIES = (data.stories||[]).map(s=>({...s, pulled:new Date(s.pulled), published:new Date(s.published)})).sort((a,b)=>b.pulled-a.pulled);
+  document.querySelectorAll(".src-seg button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.src===SRC_FILTER));
 }
 
 /* =====================================================================
@@ -761,6 +786,15 @@ function initTagFilter(){
   const cats=[...labels].filter(l=>Object.values(CATS).some(c=>c.label===l)).sort(), marks=[...labels].filter(l=>!cats.includes(l)).sort();
   $("#tagFilter").innerHTML = `<option value="">All tags</option><optgroup label="Collecting">${cats.map(l=>`<option>${esc(l)}</option>`).join("")}</optgroup><optgroup label="Wealth and affiliation">${marks.map(l=>`<option>${esc(l)}</option>`).join("")}</optgroup>`;
 }
+document.querySelectorAll(".src-seg").forEach(seg=>seg.addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b || b.dataset.src===SRC_FILTER) return;
+  SRC_FILTER=b.dataset.src; store.set("srcFilter", SRC_FILTER);
+  picked.clear(); applySourceFilter();
+  renderBadge(); renderOverview(); initTagFilter(); renderFeed(); renderBoard(); renderPicker();
+  if(document.querySelector("#page-calendar.active")) renderCalendar();
+  if(document.querySelector("#page-export.active")) renderExport();
+  toast({all:"Showing NewsAPI and SEC EDGAR stories", news:"Showing NewsAPI stories only", sec:"Showing SEC EDGAR filings only"}[SRC_FILTER]);
+}));
 $("#typeSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; feedType=b.dataset.type;
   document.querySelectorAll("#typeSeg button").forEach(x=>x.setAttribute("aria-pressed", x===b)); renderFeed(); });
 $("#feedSearch").oninput=renderFeed; $("#tagFilter").onchange=renderFeed;
