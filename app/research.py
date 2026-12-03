@@ -70,8 +70,7 @@ def brief(lead_id=None, signal_text=None):
         msg = client.beta.messages.create(
             model=config.CLAUDE_MODEL,
             max_tokens=16000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
+            **config.claude_fallback_args(),
             thinking={"type": "adaptive"},
             output_config={"effort": "medium"},
             system=RULES,

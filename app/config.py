@@ -60,7 +60,17 @@ EDGAR_BACKFILL_DAYS = int(os.getenv("EDGAR_BACKFILL_DAYS", "3"))
 HARVARD_API_KEY = os.getenv("HARVARD_API_KEY", "").strip()
 # How many people the background profile builder looks up per pull (each is ~6 free API calls).
 PROFILES_PER_PULL = int(os.getenv("PROFILES_PER_PULL", "25"))
-CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
+# Claude Haiku 5.5 is the cheapest current model ($0.10 / $0.50 per million input / output tokens).
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
+# Models that accept the server-side refusal fallback; others (Haiku) are called without it.
+FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+
+
+def claude_fallback_args():
+    """Extra request arguments for the server-side refusal fallback, where the model supports it."""
+    if CLAUDE_MODEL in FALLBACK_MODELS:
+        return {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+    return {}
 
 # Query used for /v2/everything pulls. NewsAPI caps q at 500 chars.
 EVERYTHING_QUERY = (

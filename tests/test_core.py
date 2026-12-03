@@ -61,7 +61,10 @@ class ClaudeClassifierTests(unittest.TestCase):
             A.return_value.beta.messages.stream.return_value.__enter__.return_value.get_final_message.return_value = msg
             out = classifier.ClaudeClassifier().classify([art("Collector dies"), art("Storm")])
             kwargs = A.return_value.beta.messages.stream.call_args.kwargs
-        self.assertEqual(kwargs["fallbacks"], "default")
+        self.assertEqual(kwargs["model"], "claude-haiku-5-5")       # cheapest model by default
+        self.assertNotIn("fallbacks", kwargs)                         # Haiku has no server-side fallback
+        with mock.patch.object(classifier.config, "CLAUDE_MODEL", "claude-opus-5-5"):
+            self.assertEqual(classifier.config.claude_fallback_args()["fallbacks"], "default")
         self.assertEqual(out[0]["event_type"], "Death")
         self.assertEqual(out[0]["people"][0]["role"], "deceased")
         self.assertIsNone(out[1]["event_type"])

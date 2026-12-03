@@ -111,9 +111,9 @@ defaults to medium & high. Things like "death toll", "debt ceiling" and "nationa
   headlines and relies on the description).
 - **Claude** (set `ANTHROPIC_API_KEY`): one batched call per pull, constrained by a JSON schema to
   the same tags and event types. It also names each person's role in the story ("deceased",
-  "spouse filing for divorce"). Only new articles are sent. Rough cost on the default
-  `claude-opus-5-5` is about $0.10–0.20 per pull, so roughly $3–10/day; set
-  `CLAUDE_MODEL=claude-sonnet-5-5` to cut that about in half. If a call fails, that batch falls back to the rules.
+  "spouse filing for divorce"). Only new articles are sent. The default model is the cheapest,
+  `claude-haiku-5-5` ($0.10 / $0.50 per million input / output tokens): a 100-article pull costs well
+  under a cent. For sharper judgment set `CLAUDE_MODEL=claude-sonnet-5-5` or `claude-opus-5-5`. If a call fails, that batch falls back to the rules.
 
 ### Names
 

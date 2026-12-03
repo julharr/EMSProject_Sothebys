@@ -170,8 +170,7 @@ class ClaudeClassifier:
             with self.client.beta.messages.stream(
                 model=config.CLAUDE_MODEL,
                 max_tokens=32000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
+                **config.claude_fallback_args(),
                 thinking={"type": "adaptive"},
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": _SCHEMA}},
                 system=SYSTEM_PROMPT,
