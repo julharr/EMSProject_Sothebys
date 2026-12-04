@@ -122,5 +122,18 @@ class ClaudeResearchTests(unittest.TestCase):
         self.assertEqual(seen, ["Ann Rich"])          # Bo Less already done; consignment people never researched
 
 
+    def test_report_summarizes_without_api_calls(self):
+        db.put_person("cr:zed one", {"checked_at": db.now_iso(), "bio": "", "markers": [], "social": {},
+                                     "categories": [{"key": "cars", "level": "active", "proof": "first_hand", "evidence": "x", "sources": []}]})
+        db.put_person("cr:zed two", {"checked_at": db.now_iso(), "error": "web search is disabled", "categories": [], "markers": []})
+        import io, contextlib
+        buf = io.StringIO()
+        with mock.patch.object(cr, "_client", side_effect=AssertionError("no calls")), contextlib.redirect_stdout(buf):
+            self.assertEqual(cr.main(["--report"]), 0)
+        out = buf.getvalue()
+        self.assertIn("web search is disabled", out)
+        self.assertIn("Zed One: Collectible Cars (active)", out)
+
+
 if __name__ == "__main__":
     unittest.main()

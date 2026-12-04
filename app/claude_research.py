@@ -372,6 +372,44 @@ def research(name, story_texts=(), force=False):
 
 # --- one-off batch run ------------------------------------------------------------------
 
+def report():
+    """What the research found across everyone, and why people come back empty. Reads the cache only."""
+    import collections
+    with db.connect() as conn:
+        rows = conn.execute("SELECT name_key, data FROM people WHERE name_key LIKE 'cr:%'").fetchall()
+    res = [(r[0][3:], json.loads(r[1])) for r in rows]
+    if not res:
+        print("No Claude research saved yet.")
+        return 0
+    errors = [(n, r) for n, r in res if r.get("error")]
+    ok = [(n, r) for n, r in res if not r.get("error")]
+    with_social = [n for n, r in ok if (r.get("social") or {}).get("accounts")]
+    any_cat = [(n, r) for n, r in ok if r.get("categories")]
+    shown = [(n, r) for n, r in ok if proven(r)]
+    print(f"Researched: {len(res)}   failed: {len(errors)}   finished: {len(ok)}")
+    print(f"  Instagram or X account on Wikidata: {len(with_social)} of {len(ok)}")
+    print(f"  Wikipedia page found:               {sum(1 for n, _ in ok if (db.get_person(n) or {}).get('found'))} of {len(ok)}")
+    print(f"  any collecting evidence at all:     {len(any_cat)} of {len(ok)}")
+    print(f"  proven links shown on the desk:     {len(shown)} of {len(ok)}")
+    if errors:
+        print("\nFailures (most common first):")
+        for msg, n in collections.Counter(r["error"][:140] for _, r in errors).most_common(5):
+            print(f"  {n} x {msg}")
+    if shown:
+        print("\nPeople with proven links:")
+        for n, r in shown:
+            print("  " + n.title() + ": " + ", ".join(f"{CATEGORY_LABELS.get(c['key'], c['key'])} ({c['level']})" for c in proven(r)))
+    weak = [(n, c) for n, r in ok for c in r.get("categories", []) if c.get("proof") == "weak"]
+    if weak:
+        print(f"\nWeak links hidden ({len(weak)}), first 10:")
+        for n, c in weak[:10]:
+            print(f"  {n.title()}: {CATEGORY_LABELS.get(c['key'], c['key'])}: {c.get('evidence', '')[:120]}")
+    empty = [n for n, r in ok if not r.get("categories")]
+    if empty:
+        print(f"\nNo collecting evidence ({len(empty)}), first 15: " + ", ".join(n.title() for n in empty[:15]))
+    return 0
+
+
 def main(argv=None):
     """python -m app.claude_research --people 100
 
@@ -385,8 +423,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Run Claude research on the top buy-signal people now")
     ap.add_argument("--people", type=int, default=25, help="how many people (default 25)")
     ap.add_argument("--workers", type=int, default=config.RESEARCH_WORKERS, help="people at the same time")
+    ap.add_argument("--report", action="store_true", help="summarize research already done (no API calls)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    if args.report:
+        db.init()
+        return report()
     if not enabled():
         print(f"Claude research is off. Settings read from {config.ENV_FILE} (file found: {config.ENV_FILE_FOUND}):")
         print(f"  ANTHROPIC_API_KEY: {'set (' + config.ANTHROPIC_API_KEY[:10] + '…)' if config.ANTHROPIC_API_KEY else 'MISSING'}")
