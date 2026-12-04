@@ -256,8 +256,7 @@ def stories_and_people():
         text = " ".join(p["texts"])
         cues = p["roles"] or sorted({m.lower() for m in re.findall(WEALTH_ROLES, text, re.I)})
         signal = max(p["signals"])[1]
-        out[pid] = {"name": p["name"], "role": (", ".join(dict.fromkeys(cues)).capitalize() or "Named in coverage")[:120],
-                    "signal": signal}
+        out[pid] = {"name": p["name"], "role": role_for(p["name"], cues), "signal": signal}
         if signal == "buy" or any(s == "buy" for _, s in p["signals"]):
             prof = profile_from_cache(p["name"], p["texts"])
             if prof:
@@ -276,6 +275,27 @@ def stories_and_people():
 
 
 # --- profiles ----------------------------------------------------------------------------
+
+def _cap(s):
+    s = re.sub(r"\s+", " ", (s or "").strip(" ,.;"))
+    return s[:1].upper() + s[1:] if s else s
+
+
+def role_for(name, story_roles=()):
+    """A short, clean line under the name: the Forbes title ('CEO, Point72'), else Wikidata's description
+    ('American hedge fund manager'), else the latest SEC filing role, else the shortest role the stories gave."""
+    fb = rtb.cached(name) if config.RTB_ENABLED else None
+    org = ((fb or {}).get("info") or {}).get("organization") or {}
+    if org.get("title") and org.get("name"):
+        return f"{_cap(org['title'])}, {org['name']}"
+    wiki = db.get_person(name_key(name)) or {}
+    if wiki.get("found") and wiki.get("description"):
+        return _cap(wiki["description"])[:90]
+    sec = edgar.insiders_for(name)
+    if sec and sec[0].get("role") and sec[0].get("issuer"):
+        return f"{_cap(sec[0]['role'])}, {sec[0]['issuer']}"
+    short = sorted({_cap(r) for r in story_roles if r and len(r.split()) <= 6}, key=len)
+    return ", ".join(short[:2])[:90] if short else "Named in coverage"
 
 def _cached_sources(name):
     key = name_key(name)
@@ -486,7 +506,8 @@ def profile_for_name(name):
         if claude_research.enabled():
             claude_research.research(name, texts)
     prof = profile_from_cache(name, texts) or build_tags(name, {"found": False}, {"credits": []}, {"credits": []}, texts, None)
-    base = people.get(pid, {"name": display_name(name), "role": "Entered by hand", "signal": "buy"})
+    role = role_for(name)
+    base = people.get(pid, {"name": display_name(name), "role": role if role != "Named in coverage" else "Entered by hand", "signal": "buy"})
     if base["name"] == base["name"].lower():
         base = {**base, "name": display_name(base["name"])}
     return pid, {**base, **prof, "pending": False}

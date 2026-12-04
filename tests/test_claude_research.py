@@ -135,5 +135,18 @@ class ClaudeResearchTests(unittest.TestCase):
         self.assertIn("Zed One: Collectible Cars (active)", out)
 
 
+    def test_two_separate_sources_lift_a_weak_link(self):
+        r = {"categories": [
+            {"key": "watches", "level": "reported", "proof": "weak", "evidence": "Watch sites list his pieces",
+             "sources": ["https://supercarblondie.com/a", "https://www.watchguys.com/b"]},
+            {"key": "wine", "level": "reported", "proof": "weak", "evidence": "One listicle", "sources": ["https://x.com/1", "https://x.com/2"]}]}
+        self.assertEqual([c["key"] for c in cr.proven(r)], ["watches"])    # two sites, not two pages of one site
+
+    def test_role_line_prefers_clean_sources(self):
+        db.put_person("tess orr", {"name": "Tess Orr", "found": True, "description": "American hedge fund manager"})
+        self.assertEqual(live.role_for("Tess Orr", ["billionaire whose fund raised a stake in a chipmaker"]), "American hedge fund manager")
+        self.assertEqual(live.role_for("Nobody Known", ["billionaire whose fund raised a stake in a chipmaker", "founder"]), "Founder")
+
+
 if __name__ == "__main__":
     unittest.main()

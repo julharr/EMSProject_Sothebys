@@ -287,11 +287,15 @@ NOT_MEANINGFUL = re.compile(r"forbes|net worth|\brank|richest|billionaire|self-m
 
 
 def proven(result):
-    """Categories worth acting on: first-hand proof or two or more reputable outlets."""
+    """Categories worth acting on: first-hand proof, two or more reputable outlets, or at least two separate
+    sources of any kind backing the same link (e.g. several watch sites cataloguing the same collection).
+    Only single-source weak links are hidden."""
     cats = (result or {}).get("categories") or []
     if config.SHOW_WEAK_LINKS:
         return cats
-    return [c for c in cats if c.get("proof", "multiple_reputable") != "weak"]
+    def sources(c):
+        return {re.sub(r"^https?://(www\.)?([^/]+).*$", r"\2", s.strip().lower()) for s in c.get("sources") or [] if s.strip()}
+    return [c for c in cats if c.get("proof", "multiple_reputable") != "weak" or len(sources(c)) >= 2]
 
 
 def meaningful_markers(result):

@@ -804,7 +804,7 @@ function renderFeed(){
     const p=PEOPLE[s.person], t=tagsOf(s.person);
     const tagCell = s.signal==="consign"
       ? `<span class="tag item">Item: ${esc(s.item)}</span>`
-      : (PEOPLE[s.person].pending ? `<span class="note">Profile building…</span>` : `<div class="tags">${shownTags(t).slice(0,3).map(tagHtml).join("")}${t.markers.slice(0,1).map(tagHtml).join("")}${(shownTags(t).length+t.markers.length)>4?`<span class="more">+${shownTags(t).length+t.markers.length-4}</span>`:""}</div>`);
+      : (PEOPLE[s.person].pending ? `<span class="note">Profile building…</span>` : `<div class="tags">${shownTags(t).slice(0,3).map(tagHtml).join("")}${shownTags(t).length>3?`<span class="more">+${shownTags(t).length-3}</span>`:""}</div>`);
     out.push(`<tr class="row ${picked.has(s.person)?"picked":""}" data-person="${s.person}" tabindex="0">
       <td class="chk"><input type="checkbox" data-pick="${s.person}" ${picked.has(s.person)?"checked":""} aria-label="Select ${esc(p.name)}"></td>
       <td class="when num">${fmtDate(s.pulled)}<div class="note">${fmtTime(s.pulled)}</div></td>
@@ -822,7 +822,7 @@ function renderFeed(){
 }
 function initTagFilter(){
   const labels=new Set(); Object.keys(PEOPLE).forEach(id=>allTagLabels(id).forEach(l=>labels.add(l)));
-  const cats=[...labels].filter(l=>Object.values(CATS).some(c=>c.label===l)).sort(), marks=[...labels].filter(l=>!cats.includes(l)).sort();
+  const cats=[...labels].filter(l=>Object.values(CATS).some(c=>c.label===l)).sort(), marks=[...labels].filter(l=>!cats.includes(l) && l.length<=40).sort();
   $("#tagFilter").innerHTML = `<option value="">All tags</option><optgroup label="Collecting">${cats.map(l=>`<option>${esc(l)}</option>`).join("")}</optgroup><optgroup label="Wealth and affiliation">${marks.map(l=>`<option>${esc(l)}</option>`).join("")}</optgroup>`;
 }
 document.querySelectorAll(".src-seg").forEach(seg=>seg.addEventListener("click",e=>{
@@ -1225,7 +1225,7 @@ function renderEventDetail(){
     <h4>Most relevant people (${buyers.length})</h4>
     ${buyers.length?`<ul class="mini ev-people">${buyers.map(b=>{ const p=PEOPLE[b.id];
       return `<li data-person="${esc(b.id)}" tabindex="0"><div><div class="m-name">${esc(p.name)}</div>
-        <div class="tags" style="margin-top:5px">${b.why.map(whyHtml).join("")}</div>
+        <div class="tags" style="margin-top:5px">${b.why.filter(w=>!w.kind).map(whyHtml).join("")}</div>
         <div class="ev-why">${esc(p.role||"")}${b.near?` · <b>Near ${esc(ev.loc.split(/[,(]/)[0].trim())}</b>`:""}</div></div>
         <div class="m-right num"><b>${money(p.worth)}</b><div class="note">net worth</div>${trackBtn(b.id)}</div></li>`; }).join("")}</ul>`
       : `<p class="note">No one on the desk has a collecting tag or marker in these categories yet. Build profiles for buy signals to fill this in.</p>`}
