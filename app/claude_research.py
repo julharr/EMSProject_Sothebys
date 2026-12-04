@@ -204,10 +204,12 @@ def web_notes(client, name, context):
     cats = ", ".join(CATEGORY_LABELS.values())
     messages = [{"role": "user", "content": (
         f"Research whether {name} ({context}) personally collects or buys in any of these categories: {cats}. "
-        f"Use at most {config.RESEARCH_WEB_SEARCHES} web searches. Make the first one broad (\"{name} collector OR collection OR cellar\") "
-        "to see which categories come up at all, then search the most promising ones one by one (for example watches, "
-        "wine, art, cars), and spend one search on links to auction houses (Sotheby's, Christie's, Phillips, Bonhams, "
-        "RM Sotheby's, Gooding) and on collectors in their circle (agent, partner, family). "
+        f"Use at most {config.RESEARCH_WEB_SEARCHES} web searches, in this order: (1) a broad one (\"{name} collector OR "
+        "collection\"); then one each for the four categories that matter most, even if the broad search shows nothing: "
+        f"(2) \"{name} watch collection\", (3) \"{name} wine cellar OR wine collector\", (4) \"{name} art collection\", "
+        f"(5) \"{name} car collection\"; then (6) links to auction houses (Sotheby's, Christie's, Phillips, Bonhams, RM "
+        "Sotheby's, Gooding) and collectors in their circle (agent, partner, family). Use any searches left over on the "
+        "most promising other category. For every finding, give each separate outlet that reports it. "
         "Report what reliable sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
         "bidding, lending to museums, attending fairs or auctions) from brand deals, endorsements, ambassador roles and "
         "products named after them, which do not count. Also note any link to an auction house or a well-known collector. "
@@ -376,6 +378,29 @@ def research(name, story_texts=(), force=False):
 
 # --- one-off batch run ------------------------------------------------------------------
 
+def show_person(name):
+    """Everything saved for one person: shown links, hidden links with their sources, markers and web notes."""
+    r = cached(name)
+    if not r:
+        print(f"No research saved for {name}. Run: python -m app.claude_research --redo \"{name}\"")
+        return 1
+    if r.get("error"):
+        print(f"Last attempt failed ({str(r.get('checked_at'))[:10]}): {r['error']}")
+        return 1
+    shown = proven(r)
+    print(f"{name}: researched {str(r.get('checked_at'))[:10]} with {r.get('model')}, "
+          f"{len(r.get('web_sources') or [])} web sources, social {r.get('social')}")
+    print(f"\nBio: {r.get('bio')}\n")
+    for c in r.get("categories") or []:
+        state = "SHOWN " if c in shown else "HIDDEN"
+        print(f"  {state} {CATEGORY_LABELS.get(c['key'], c['key'])} [{c['level']}, proof: {c.get('proof', '?')}]: {c.get('evidence')}")
+        print(f"         sources: {', '.join(c.get('sources') or []) or 'none'}")
+    for m in r.get("markers") or []:
+        print(f"  marker: {m.get('label')}  <- {m.get('source')}")
+    print("\nWeb notes:\n" + (r.get("web_notes") or "(none saved)")[:4000])
+    return 0
+
+
 def report():
     """What the research found across everyone, and why people come back empty. Reads the cache only."""
     import collections
@@ -428,11 +453,28 @@ def main(argv=None):
     ap.add_argument("--people", type=int, default=25, help="how many people (default 25)")
     ap.add_argument("--workers", type=int, default=config.RESEARCH_WORKERS, help="people at the same time")
     ap.add_argument("--report", action="store_true", help="summarize research already done (no API calls)")
+    ap.add_argument("--person", help="show everything saved for one person, hidden links included (no API calls)")
+    ap.add_argument("--redo", help="research one person again now, ignoring the saved result")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     if args.report:
         db.init()
         return report()
+    if args.person:
+        db.init()
+        return show_person(args.person)
+    if args.redo:
+        if not enabled():
+            print("Claude research is off: set ANTHROPIC_API_KEY and FREE_APIS_ONLY=false in .env.")
+            return 1
+        db.init()
+        from . import live
+        live.fetch_sources(args.redo)
+        stories, _ = live.stories_and_people()
+        texts = [f"{s['headline']}. {s['summary']}" for s in stories if s["person"] == "p:" + name_key(args.redo)]
+        print(f"Researching {args.redo} again (2-3 minutes)…")
+        research(args.redo, texts, force=True)
+        return show_person(args.redo)
     if not enabled():
         print(f"Claude research is off. Settings read from {config.ENV_FILE} (file found: {config.ENV_FILE_FOUND}):")
         print(f"  ANTHROPIC_API_KEY: {'set (' + config.ANTHROPIC_API_KEY[:10] + '…)' if config.ANTHROPIC_API_KEY else 'MISSING'}")
