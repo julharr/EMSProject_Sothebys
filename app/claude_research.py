@@ -211,9 +211,10 @@ def web_notes(client, name, context):
         f"(5) \"{name} car collection\"; then (6) links to auction houses (Sotheby's, Christie's, Phillips, Bonhams, RM "
         "Sotheby's, Gooding) and collectors in their circle (agent, partner, family). Use any searches left over on the "
         "most promising other category. For every finding, give each separate outlet that reports it. "
-        "Report what reliable sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
-        "bidding, lending to museums, attending fairs or auctions) from brand deals, endorsements, ambassador roles and "
-        "products named after them, which do not count. Also note any link to an auction house or a well-known collector. "
+        "Report what sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
+        "bidding, lending to museums, attending fairs or auctions) from brand deals (ambassador roles, endorsements, "
+        "sponsorships, investments in a brand, product collaborations), and report both. Also note any link to an "
+        "auction house or a well-known collector. "
         "Say plainly when you find nothing. Be brief: notes, not an essay. Never answer from memory: if the searches "
         "return no results or errors, reply only with the word SEARCH_FAILED.")}]
     for attempt in range(3):                 # searches can fail on busy moments (rate limits): wait and retry
@@ -266,7 +267,7 @@ _RESEARCH_SCHEMA = {
         "categories": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["key", "level", "proof", "evidence", "sources"],
             "properties": {"key": {"type": "string", "enum": list(CATEGORY_LABELS)},
-                           "level": {"type": "string", "enum": ["active", "reported"]},
+                           "level": {"type": "string", "enum": ["active", "reported", "brand"]},
                            "proof": {"type": "string", "enum": ["first_hand", "multiple_reputable", "weak"]},
                            "evidence": {"type": "string"},
                            "sources": {"type": "array", "items": {"type": "string"}}}}},
@@ -287,9 +288,11 @@ _RESEARCH_SYSTEM = (
     "   - reported: reliable press describes them as a collector of it, or they are repeatedly documented owning "
     "several pieces in it (for example watch press cataloguing pieces from several top makers), but nothing recent "
     "or first-hand.\n"
-    "   Leave a category out when the only link is a brand deal, endorsement, ambassador role, a product named after "
-    "them, appearing on memorabilia, or a single passing mention. Medium or vague involvement does not qualify. "
-    "A brand collaboration does not erase separate evidence that they own and buy pieces in that category.\n"
+    "   - brand: the link is a brand deal in the category: an ambassador role, endorsement, sponsorship, investment "
+    "in a brand, or a product collaboration (for example a watch they co-designed, or a stake in a wine or spirits "
+    "label). Use active or reported instead when there is also evidence of personal owning or buying.\n"
+    "   Leave a category out only when there is no source at all, or when the person is merely the subject of the "
+    "item (their own jersey or trading card is not collecting).\n"
     "   proof: how well the link is proven. first_hand = their own posts or words, an interview, a home tour, or an "
     "auction or museum record of their buying, lending or consigning. multiple_reputable = at least two independent "
     "reputable outlets (major newspapers and magazines, specialist press such as Robb Report, Hodinkee or Wine "
@@ -298,33 +301,44 @@ _RESEARCH_SYSTEM = (
     "(\"Instagram\", \"X\", a web page URL, \"Wikipedia\", \"Forbes\", \"SEC Form 4\", \"news story\").\n"
     "3. markers: at most three affiliations a specialist would act on, and only these kinds: a documented link to an "
     "auction house (bought, sold or consigned there), a museum board, trustee or acquisitions-committee seat, or a "
-    "known collector in their close circle. Do not restate net worth, rankings, jobs, teams or charity work. "
+    "collector who is close to them (say how: agent, spouse, business partner). Never list a collector with no tie "
+    "to this person. Do not restate net worth, rankings, jobs, teams or charity work. Keep each under 90 characters. "
     "kind is always \"aff\".\n"
     "Never invent facts. If the records show nothing, return empty lists and a bio from what is known."
 )
 
 
-# Weak links stay saved but are not shown; set SHOW_WEAK_LINKS=true to see them.
+# Restated facts are not affiliations.
 NOT_MEANINGFUL = re.compile(r"forbes|net worth|\brank|richest|billionaire|self-made|joins|joined|signed with|team|"
                             r"foundation|charity", re.I)
 
 
 def proven(result):
-    """Categories worth acting on: first-hand proof, two or more reputable outlets, or at least two separate
-    sources of any kind backing the same link (e.g. several watch sites cataloguing the same collection).
-    Only single-source weak links are hidden."""
-    cats = (result or {}).get("categories") or []
-    if config.SHOW_WEAK_LINKS:
-        return cats
-    def sources(c):
-        return {re.sub(r"^https?://(www\.)?([^/]+).*$", r"\2", s.strip().lower()) for s in c.get("sources") or [] if s.strip()}
-    return [c for c in cats if c.get("proof", "multiple_reputable") != "weak" or len(sources(c)) >= 2]
+    """Collecting links shown on the desk: every category with at least one source, brand deals included.
+    How strong each one is shows in its label (active, proven, single source, brand deal)."""
+    return [c for c in (result or {}).get("categories") or [] if any(s.strip() for s in c.get("sources") or [])]
+
+
+def strength(c):
+    """Short label for how a link is backed, shown before its evidence."""
+    if c.get("level") == "brand":
+        return "Brand deal"
+    if c.get("level") == "active":
+        return "Active"
+    return {"first_hand": "Proven (first-hand)", "multiple_reputable": "Proven (several reputable outlets)"}.get(
+        c.get("proof"), "Reported (single source)")
+
+
+# Claude's markers must tie the person to an auction house, a museum seat, or someone close to them.
+ACTIONABLE = re.compile(r"sotheby|christie|phillips|bonhams|gooding|heritage auction|auction|consign|trustee|board|"
+                        r"committee|\bagent\b|wife|husband|spouse|partner|son\b|daughter|father|mother|brother|sister|"
+                        r"friend|family office", re.I)
 
 
 def meaningful_markers(result):
     """Affiliations a specialist would act on (auction houses, museum seats, collectors nearby); no restated facts."""
     return [m for m in (result or {}).get("markers") or []
-            if config.SHOW_WEAK_LINKS or not NOT_MEANINGFUL.search(m.get("label", ""))][:3]
+            if ACTIONABLE.search(m.get("label", "")) and not NOT_MEANINGFUL.search(m.get("label", ""))][:3]
 
 
 def _fresh(hit):
@@ -436,7 +450,7 @@ def report():
     print(f"  Instagram or X account on Wikidata: {len(with_social)} of {len(ok)}")
     print(f"  Wikipedia page found:               {sum(1 for n, _ in ok if (db.get_person(n) or {}).get('found'))} of {len(ok)}")
     print(f"  any collecting evidence at all:     {len(any_cat)} of {len(ok)}")
-    print(f"  proven links shown on the desk:     {len(shown)} of {len(ok)}")
+    print(f"  collecting links shown on the desk: {len(shown)} of {len(ok)}")
     if errors:
         print("\nFailures (most common first):")
         for msg, n in collections.Counter(r["error"][:140] for _, r in errors).most_common(5):

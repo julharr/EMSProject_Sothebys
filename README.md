@@ -36,12 +36,12 @@ without spending requests. "Pull now" simulates the next pull.
 
   **Optional, paid: Claude research.** With `ANTHROPIC_API_KEY` set and `FREE_APIS_ONLY=false`, Claude
   (Haiku 5.5 unless `CLAUDE_MODEL` says otherwise) also cleans up the names pulled from older articles, writes a
-  short factual bio for each buy-signal person, and keeps only **proven** collecting links: first-hand (their own
-  posts or words, a home tour, an auction record) or two or more reputable outlets, marking current ones **active**.
-  Weaker links are saved but hidden (`SHOW_WEAK_LINKS=true` shows them). Research runs on `RESEARCH_MODEL`
+  short factual bio for each buy-signal person, and lists collecting links with how each is backed: **Active**
+  (their own posts or words, recent), **Proven** (first-hand, or several reputable outlets), **Reported (single
+  source)**, or **Brand deal** (ambassador roles, endorsements, collaborations). Research runs on `RESEARCH_MODEL`
   (Sonnet 5.5 by default). It reads the person's own Instagram and X posts that mention
   collectibles (via Scrape Creators, `SCRAPECREATORS_API_KEY`; accounts are taken only from Wikidata, never
-  guessed) and runs a few web searches. Brand deals and endorsements never count. About $0.20–0.30 a person;
+  guessed) and runs a few web searches. Their own jerseys or trading cards don't count as collecting. About $0.20–0.30 a person;
   `RESEARCH_PER_DAY` caps background research (`app/claude_research.py`). To research a set number of people
   right away (richest first, already-researched people skipped), run `python3 -m app.claude_research --people 100`.
 

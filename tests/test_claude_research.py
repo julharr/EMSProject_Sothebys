@@ -72,14 +72,14 @@ class ClaudeResearchTests(unittest.TestCase):
         cats = {t[0]: t for t in prof["tags"] if t[0] not in ("wealth", "aff")}
         self.assertEqual(cats["watches"][1], ["claude", "social"])
         self.assertTrue(cats["wine"][2].startswith("Proven (several reputable outlets):"))
-        self.assertNotIn("handbags", cats)                               # weak link: saved, not shown
+        self.assertTrue(cats["handbags"][2].startswith("Reported (single source):"))   # lower bar: shown, labelled
         self.assertEqual(len(out["categories"]), 3)
         labels = [t[1] for t in prof["tags"] if t[0] in ("wealth", "aff")]
         self.assertIn("Active collector: Watches", labels)
         self.assertNotIn("Active collector: Wine & Spirits", labels)
         self.assertIn("Consigned through Christie's (2025)", labels)
         self.assertNotIn("Forbes self-made list rank 10", labels)        # restated facts are not links
-        self.assertTrue(prof["find"]["claude"][0].startswith("2 proven collecting links (1 active); 1 weak link hidden"))
+        self.assertTrue(prof["find"]["claude"][0].startswith("3 collecting links (1 active, 0 brand deals)"))
 
         with mock.patch.object(cr, "_client", side_effect=AssertionError("cached")):
             self.assertEqual(cr.research("Nora Vale"), out)
@@ -126,7 +126,7 @@ class ClaudeResearchTests(unittest.TestCase):
 
     def test_report_summarizes_without_api_calls(self):
         db.put_person("cr:zed one", {"checked_at": db.now_iso(), "bio": "", "markers": [], "social": {},
-                                     "categories": [{"key": "cars", "level": "active", "proof": "first_hand", "evidence": "x", "sources": []}]})
+                                     "categories": [{"key": "cars", "level": "active", "proof": "first_hand", "evidence": "x", "sources": ["Instagram"]}]})
         db.put_person("cr:zed two", {"checked_at": db.now_iso(), "error": "web search is disabled", "categories": [], "markers": []})
         import io, contextlib
         buf = io.StringIO()
@@ -137,12 +137,17 @@ class ClaudeResearchTests(unittest.TestCase):
         self.assertIn("Zed One: Collectible Cars (active)", out)
 
 
-    def test_two_separate_sources_lift_a_weak_link(self):
+    def test_brand_deals_and_single_sources_show_with_labels_but_unsourced_and_unrelated_do_not(self):
         r = {"categories": [
-            {"key": "watches", "level": "reported", "proof": "weak", "evidence": "Watch sites list his pieces",
-             "sources": ["https://supercarblondie.com/a", "https://www.watchguys.com/b"]},
-            {"key": "wine", "level": "reported", "proof": "weak", "evidence": "One listicle", "sources": ["https://x.com/1", "https://x.com/2"]}]}
-        self.assertEqual([c["key"] for c in cr.proven(r)], ["watches"])    # two sites, not two pages of one site
+                {"key": "watches", "level": "brand", "proof": "first_hand", "evidence": "Co-designed a Richard Mille", "sources": ["Instagram"]},
+                {"key": "wine", "level": "reported", "proof": "weak", "evidence": "One article", "sources": ["https://a.com/1"]},
+                {"key": "cars", "level": "reported", "proof": "weak", "evidence": "No source", "sources": []}],
+             "markers": [{"kind": "aff", "label": "Agnes Gund, prominent art collector, gave works to a museum", "source": "x"},
+                         {"kind": "aff", "label": "Agent Rich Paul curated a Sotheby's sale", "source": "y"}]}
+        self.assertEqual([c["key"] for c in cr.proven(r)], ["watches", "wine"])
+        self.assertEqual(cr.strength(r["categories"][0]), "Brand deal")
+        self.assertEqual(cr.strength(r["categories"][1]), "Reported (single source)")
+        self.assertEqual([m["label"] for m in cr.meaningful_markers(r)], ["Agent Rich Paul curated a Sotheby's sale"])
 
     def test_role_line_prefers_clean_sources(self):
         db.put_person("tess orr", {"name": "Tess Orr", "found": True, "description": "American hedge fund manager"})

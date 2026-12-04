@@ -77,8 +77,6 @@ RESEARCH_MODEL = os.getenv("RESEARCH_MODEL", "claude-sonnet-5-5").strip()
 RESEARCH_PER_DAY = int(os.getenv("RESEARCH_PER_DAY", "25"))          # background research cap (profile builder not capped)
 RESEARCH_WORKERS = int(os.getenv("RESEARCH_WORKERS", "2"))           # people researched at the same time (web search rate limits)
 RESEARCH_REFRESH_DAYS = int(os.getenv("RESEARCH_REFRESH_DAYS", "30"))
-# Show only proven collecting links (first-hand, or two or more reputable outlets). true also shows weak ones.
-SHOW_WEAK_LINKS = os.getenv("SHOW_WEAK_LINKS", "false").lower() in ("1", "true", "yes")
 # Models that accept the server-side refusal fallback; others (Haiku) are called without it.
 FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
 

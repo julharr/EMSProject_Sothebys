@@ -385,13 +385,11 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
             srcs.add("social")
         by_cat.setdefault(c["key"], {"src": set(), "why": []})
         by_cat[c["key"]]["src"] |= srcs
-        grade = "Active" if c["level"] == "active" else "Proven"
-        how = {"first_hand": "first-hand", "multiple_reputable": "several reputable outlets"}.get(c.get("proof"), "")
-        by_cat[c["key"]]["why"].append(f"{grade}{f' ({how})' if how else ''}: {c.get('evidence', '')}")
+        by_cat[c["key"]]["why"].append(f"{claude_research.strength(c)}: {c.get('evidence', '')}")
         if c["level"] == "active":
             tags.append(["aff", f"Active collector: {claude_research.CATEGORY_LABELS.get(c['key'], c['key'])}", sorted(srcs)])
     for m in claude_research.meaningful_markers(cr):
-        tags.append(["aff", m["label"][:80], ["claude"]])
+        tags.append(["aff", m["label"][:110], ["claude"]])
     for c in credits:
         cat = museums.category_for(c.get("department"))
         if cat:
@@ -448,8 +446,8 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
                           if handles else [soc.get("note") or "No Instagram or X account on Wikidata"])
         cats = claude_research.proven(cr)
         act = sum(1 for c in cats if c["level"] == "active")
-        hidden = len(cr.get("categories") or []) - len(cats)
-        find["claude"] = [f"Failed, retried tomorrow: {cr['error']}"] if cr.get("error") else [f"{len(cats)} proven collecting links ({act} active)" + (f"; {hidden} weak link{'s' if hidden != 1 else ''} hidden" if hidden else ""),
+        brand = sum(1 for c in cats if c["level"] == "brand")
+        find["claude"] = [f"Failed, retried tomorrow: {cr['error']}"] if cr.get("error") else [f"{len(cats)} collecting links ({act} active, {brand} brand deal{'s' if brand != 1 else ''})",
                           f"{len(cr.get('web_sources') or [])} web sources read; bio written from the records",
                           f"Model {cr.get('model')}, checked {str(cr.get('checked_at'))[:10]}"]
     else:
