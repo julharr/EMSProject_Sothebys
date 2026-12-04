@@ -20,7 +20,8 @@ class ClaudeResearchTests(unittest.TestCase):
     def setUp(self):
         db.init()
         self.on = mock.patch.multiple(config, USE_CLAUDE=True, CLAUDE_RESEARCH=True, SCRAPECREATORS_API_KEY="k",
-                                      SOCIAL_PAGES=2, RESEARCH_WEB_SEARCHES=2, CLAUDE_MODEL="claude-haiku-5-5")
+                                      SOCIAL_PAGES=2, RESEARCH_WEB_SEARCHES=2, CLAUDE_MODEL="claude-haiku-5-5",
+                                      RESEARCH_MODEL="claude-haiku-5-5")
         self.on.start()
         self.addCleanup(self.on.stop)
 

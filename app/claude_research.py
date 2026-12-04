@@ -54,9 +54,10 @@ def _client():
     return anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
 
 
-def _structured(client, system, user, schema, effort="medium", max_tokens=16000):
+def _structured(client, system, user, schema, effort="medium", max_tokens=16000, model=None):
+    model = model or config.CLAUDE_MODEL
     msg = client.beta.messages.create(
-        model=config.CLAUDE_MODEL, max_tokens=max_tokens, **config.claude_fallback_args(),
+        model=model, max_tokens=max_tokens, **config.claude_fallback_args(model),
         thinking={"type": "adaptive"},
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         system=system, messages=[{"role": "user", "content": user}],
@@ -192,7 +193,7 @@ def social_posts(name):
 # --- 2b/2c. web search and the structured verdict -----------------------------------------
 
 def _web_search_tool():
-    kind = "web_search_20250305" if config.CLAUDE_MODEL.startswith("claude-haiku") else "web_search_20260209"
+    kind = "web_search_20250305" if config.RESEARCH_MODEL.startswith("claude-haiku") else "web_search_20260209"
     return {"type": kind, "name": "web_search", "max_uses": config.RESEARCH_WEB_SEARCHES}
 
 
@@ -204,15 +205,18 @@ def web_notes(client, name, context):
     messages = [{"role": "user", "content": (
         f"Research whether {name} ({context}) personally collects or buys in any of these categories: {cats}. "
         f"Use at most {config.RESEARCH_WEB_SEARCHES} web searches. Make the first one broad (\"{name} collector OR collection OR cellar\") "
-        "to see which categories come up at all, then spend the rest confirming the most promising ones. "
+        "to see which categories come up at all, then search the most promising ones one by one (for example watches, "
+        "wine, art, cars), and spend one search on links to auction houses (Sotheby's, Christie's, Phillips, Bonhams, "
+        "RM Sotheby's, Gooding) and on collectors in their circle (agent, partner, family). "
         "Report what reliable sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
         "bidding, lending to museums, attending fairs or auctions) from brand deals, endorsements, ambassador roles and "
         "products named after them, which do not count. Also note any link to an auction house or a well-known collector. "
         "Say plainly when you find nothing. Be brief: notes, not an essay.")}]
     texts, urls, done = [], [], []
     for _ in range(3):                       # resume server-side search loops that pause
-        msg = client.beta.messages.create(model=config.CLAUDE_MODEL, max_tokens=8000, **config.claude_fallback_args(),
-                                          thinking={"type": "adaptive"}, output_config={"effort": "low"},
+        msg = client.beta.messages.create(model=config.RESEARCH_MODEL, max_tokens=16000,
+                                          **config.claude_fallback_args(config.RESEARCH_MODEL),
+                                          thinking={"type": "adaptive"}, output_config={"effort": "medium"},
                                           tools=[_web_search_tool()], messages=messages)
         for b in msg.content:
             if b.type == "text":
@@ -316,14 +320,14 @@ def research(name, story_texts=(), force=False):
             "web_search_notes": notes, "web_sources": urls,
         }
         out, usage = _structured(client, _RESEARCH_SYSTEM, json.dumps(records, ensure_ascii=False, default=str),
-                                 _RESEARCH_SCHEMA)
+                                 _RESEARCH_SCHEMA, effort="high", model=config.RESEARCH_MODEL)
     except Exception as e:
         log.warning("Claude research failed for %s: %s", name, e)
         failed = {"error": str(e)[:300], "checked_at": db.now_iso(), "bio": "", "categories": [], "markers": [],
-                  "model": config.CLAUDE_MODEL, "web_sources": [], "social": {}}
+                  "model": config.RESEARCH_MODEL, "web_sources": [], "social": {}}
         db.put_person(key, failed)
         return failed
-    result = {**out, "model": config.CLAUDE_MODEL, "checked_at": db.now_iso(), "web_sources": urls,
+    result = {**out, "model": config.RESEARCH_MODEL, "checked_at": db.now_iso(), "web_sources": urls,
               "social": {"accounts": social.get("accounts"), "scanned": social.get("scanned", 0),
                          "matched": len(social.get("posts", [])), "note": social.get("note")},
               "tokens": {"input": getattr(usage, "input_tokens", None), "output": getattr(usage, "output_tokens", None)}}
