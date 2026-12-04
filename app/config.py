@@ -6,17 +6,22 @@ ENV_FILE = ROOT / ".env"
 
 
 def _load_env_file(path):
-    """Minimal .env reader (no dependency). Values in the file win over unset/empty env vars."""
+    """Minimal .env reader (no dependency). Values in the file win over unset/empty env vars.
+    If a setting appears twice, the last line wins (so a line added at the end overrides the template's)."""
     if not path.exists():
         return False
     raw = path.read_bytes()
     text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", "replace")
+    values = {}
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, val = line.split("=", 1)
-        key, val = key.strip(), val.strip().strip('"').strip("'")
+        key = key.strip().removeprefix("export ").strip()
+        val = val.split(" #", 1)[0].strip().strip('"').strip("'")   # allow "KEY=value  # comment"
+        values[key] = val
+    for key, val in values.items():
         if val and not os.environ.get(key):
             os.environ[key] = val
     return True

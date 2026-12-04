@@ -242,3 +242,17 @@ class EnrichTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvFileTests(unittest.TestCase):
+    def test_last_line_wins_and_comments_are_ignored(self):
+        import os, tempfile
+        from pathlib import Path
+        from app import config as cfg
+        p = Path(tempfile.mkdtemp()) / ".env"
+        p.write_text("FREE_APIS_ONLY_T=true\nANTHROPIC_KEY_T=\nFREE_APIS_ONLY_T=false  # added at the end\nANTHROPIC_KEY_T=sk-ant-abc\n")
+        for k in ("FREE_APIS_ONLY_T", "ANTHROPIC_KEY_T"):
+            os.environ.pop(k, None)
+        self.assertTrue(cfg._load_env_file(p))
+        self.assertEqual(os.environ["FREE_APIS_ONLY_T"], "false")
+        self.assertEqual(os.environ["ANTHROPIC_KEY_T"], "sk-ant-abc")

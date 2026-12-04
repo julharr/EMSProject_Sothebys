@@ -388,7 +388,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     if not enabled():
-        print("Claude research is off: set ANTHROPIC_API_KEY and FREE_APIS_ONLY=false in .env.")
+        print(f"Claude research is off. Settings read from {config.ENV_FILE} (file found: {config.ENV_FILE_FOUND}):")
+        print(f"  ANTHROPIC_API_KEY: {'set (' + config.ANTHROPIC_API_KEY[:10] + '…)' if config.ANTHROPIC_API_KEY else 'MISSING'}")
+        print(f"  FREE_APIS_ONLY:    {'true  <- must be false' if config.FREE_APIS_ONLY else 'false'}")
+        print(f"  CLAUDE_RESEARCH:   {'true' if config.CLAUDE_RESEARCH else 'false  <- must be true'}")
+        print("Fix the line(s) marked above in .env, save, and run this again.")
         return 1
     db.init()
     stories, people = live.stories_and_people()
