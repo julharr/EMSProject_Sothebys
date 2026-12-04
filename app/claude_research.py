@@ -203,7 +203,8 @@ def web_notes(client, name, context):
     cats = ", ".join(CATEGORY_LABELS.values())
     messages = [{"role": "user", "content": (
         f"Research whether {name} ({context}) personally collects or buys in any of these categories: {cats}. "
-        f"Use at most {config.RESEARCH_WEB_SEARCHES} web searches; aim them at the categories most likely to matter. "
+        f"Use at most {config.RESEARCH_WEB_SEARCHES} web searches. Make the first one broad (\"{name} collector OR collection OR cellar\") "
+        "to see which categories come up at all, then spend the rest confirming the most promising ones. "
         "Report what reliable sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
         "bidding, lending to museums, attending fairs or auctions) from brand deals, endorsements, ambassador roles and "
         "products named after them, which do not count. Also note any link to an auction house or a well-known collector. "

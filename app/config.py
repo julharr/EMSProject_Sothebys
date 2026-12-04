@@ -65,8 +65,8 @@ CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
 # Claude research (paid; only when USE_CLAUDE): bios, collecting evidence from social posts and web search.
 CLAUDE_RESEARCH = os.getenv("CLAUDE_RESEARCH", "true").lower() not in ("0", "false", "no")
 SCRAPECREATORS_API_KEY = os.getenv("SCRAPECREATORS_API_KEY", "").strip()
-SOCIAL_PAGES = int(os.getenv("SOCIAL_PAGES", "10"))                 # Instagram pages of 12 posts (1 credit each)
-RESEARCH_WEB_SEARCHES = int(os.getenv("RESEARCH_WEB_SEARCHES", "3"))  # per person; $10 per 1,000 searches
+SOCIAL_PAGES = int(os.getenv("SOCIAL_PAGES", "25"))                 # Instagram pages of 12 posts (1 credit each); ~1 year for busy posters
+RESEARCH_WEB_SEARCHES = int(os.getenv("RESEARCH_WEB_SEARCHES", "4"))  # per person; $10 per 1,000 searches
 RESEARCH_PER_DAY = int(os.getenv("RESEARCH_PER_DAY", "25"))          # background research cap (profile builder not capped)
 RESEARCH_REFRESH_DAYS = int(os.getenv("RESEARCH_REFRESH_DAYS", "30"))
 # Models that accept the server-side refusal fallback; others (Haiku) are called without it.
