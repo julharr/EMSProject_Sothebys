@@ -219,16 +219,21 @@ def web_notes(client, name, context):
                                           thinking={"type": "adaptive"}, output_config={"effort": "medium"},
                                           tools=[_web_search_tool()], messages=messages)
         for b in msg.content:
+            found = []
             if b.type == "text":
                 texts.append(b.text)
-                for c in getattr(b, "citations", None) or []:
-                    if getattr(c, "url", None) and c.url not in urls:
-                        urls.append(c.url)
+                found += [getattr(c, "url", None) for c in getattr(b, "citations", None) or []]
+                found += re.findall(r"https?://[^\s)\]>\"']+", b.text)      # filtered search cites links inline
+            elif b.type == "web_search_tool_result" and isinstance(getattr(b, "content", None), list):
+                found += [getattr(r, "url", None) for r in b.content]
+            for u in found:
+                if u and u.rstrip(".,") not in urls:
+                    urls.append(u.rstrip(".,"))
         if msg.stop_reason != "pause_turn":
             break
         done += list(msg.content)            # send the paused turn back unchanged; the server resumes it
         messages = messages[:1] + [{"role": "assistant", "content": done}]
-    return "\n".join(texts).strip(), urls[:15]
+    return "".join(texts).strip(), urls[:20]
 
 
 _RESEARCH_SCHEMA = {
@@ -255,9 +260,12 @@ _RESEARCH_SYSTEM = (
     "   - active: their own posts or words show them owning, buying, commissioning or collecting it, or attending "
     "collector events (auctions, fairs, concours), within roughly the last three years; or several independent "
     "sources describe current collecting.\n"
-    "   - reported: reliable press describes them as a collector of it, but nothing recent or first-hand.\n"
+    "   - reported: reliable press describes them as a collector of it, or they are repeatedly documented owning "
+    "several pieces in it (for example watch press cataloguing pieces from several top makers), but nothing recent "
+    "or first-hand.\n"
     "   Leave a category out when the only link is a brand deal, endorsement, ambassador role, a product named after "
-    "them, appearing on memorabilia, or a single passing mention. Medium or vague involvement does not qualify.\n"
+    "them, appearing on memorabilia, or a single passing mention. Medium or vague involvement does not qualify. "
+    "A brand collaboration does not erase separate evidence that they own and buy pieces in that category.\n"
     "   evidence: one sentence naming the specific facts and dates. sources: where each fact came from "
     "(\"Instagram\", \"X\", a web page URL, \"Wikipedia\", \"Forbes\", \"SEC Form 4\", \"news story\").\n"
     "3. markers: up to four short labels a specialist would act on, such as a link to an auction house, a museum "
@@ -328,6 +336,7 @@ def research(name, story_texts=(), force=False):
         db.put_person(key, failed)
         return failed
     result = {**out, "model": config.RESEARCH_MODEL, "checked_at": db.now_iso(), "web_sources": urls,
+              "web_notes": notes[:6000],
               "social": {"accounts": social.get("accounts"), "scanned": social.get("scanned", 0),
                          "matched": len(social.get("posts", [])), "note": social.get("note")},
               "tokens": {"input": getattr(usage, "input_tokens", None), "output": getattr(usage, "output_tokens", None)}}
