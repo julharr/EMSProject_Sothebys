@@ -479,7 +479,7 @@ footer button{background:none;border:0;color:var(--ink-3);text-decoration:underl
   <!-- PROFILE BUILDER -->
   <section class="page" id="page-builder">
     <h1 class="pg">Profile builder</h1>
-    <p class="lede">Buy signals continue here. The builder looks a person up on Wikipedia, Wikidata and three museum collections (The Met, Cleveland and Harvard), plus the Forbes list and SEC filings, then keyword rules turn the findings into collecting, wealth and affiliation tags. When Claude is turned on, it also reads the person's own social posts and a few web searches, grades each collecting category as active or reported, and writes the bio.</p>
+    <p class="lede">Buy signals continue here. The builder looks a person up on Wikipedia, Wikidata and three museum collections (The Met, Cleveland and Harvard), plus the Forbes list and SEC filings, then keyword rules turn the findings into collecting, wealth and affiliation tags. When Claude is turned on, it also reads the person's own social posts and a few web searches, keeps only proven collecting links (their own posts or words, or two or more reputable outlets), marks the current ones as active, and writes the bio.</p>
     <div class="pb-grid">
       <div class="panel">
         <label class="fl" for="pbPick">Person from a story</label>
@@ -732,7 +732,7 @@ const SOURCES = [
   {k:"rules", label:"Keyword rules", used:"In use", gives:"Turn the findings into collecting tags and markers", real:"Runs locally; no AI"},
   {k:"social", label:"Social media (Scrape Creators)", used:"Optional (paid)", gives:"Recent Instagram and X posts from the person's own accounts that mention collectibles; accounts come only from Wikidata, so posts are never pinned on the wrong person", real:"Needs SCRAPECREATORS_API_KEY and Claude turned on. About 10 credits a person (10 pages of posts)"},
   {k:"forbes", label:"Forbes real-time billionaires (via rtb-api)", used:"In use", gives:"Net worth, rank, self-made, title, residence and children for about 5,000 billionaires", real:"Free, no key: a community copy of Forbes data on GitHub (MIT), updated about monthly, so each figure shows its list date. Billionaires only. Production use needs a Forbes data licence"},
-  {k:"claude", label:"Claude (Haiku 5.5 by default)", used:"Optional (paid)", gives:"Cleans up the names pulled from articles, writes short factual bios, and grades collecting categories as active or reported from social posts, a few web searches and everything else on file", real:"Needs ANTHROPIC_API_KEY and FREE_APIS_ONLY=false. About $0.03–0.06 a person; RESEARCH_PER_DAY caps it"}
+  {k:"claude", label:"Claude (Haiku for headlines, Sonnet for research)", used:"Optional (paid)", gives:"Cleans up the names pulled from articles, writes short factual bios, and finds proven collecting links (first-hand, or two or more reputable outlets) from social posts, web searches and everything else on file. Weak links are hidden", real:"Needs ANTHROPIC_API_KEY and FREE_APIS_ONLY=false. Research uses Sonnet 5.5, about $0.20–0.30 a person; RESEARCH_PER_DAY caps it"}
 ];
 const SRC_LABEL = Object.fromEntries(SOURCES.map(s=>[s.k,s.label]));
 
@@ -1088,7 +1088,7 @@ const STEPS = [
   {k:"forbes", label:"Forbes billionaires list (rtb-api)", desc:"Net worth, rank, residence, family"},
   {k:"sec", label:"SEC EDGAR Form 4 filings", desc:"Insider sales, shares still held, role and company"},
   {k:"social", label:"Social media (Scrape Creators)", desc:"Their own posts that mention collectibles"},
-  {k:"claude", label:"Claude research", desc:"Web search, then bio and graded collecting categories"},
+  {k:"claude", label:"Claude research", desc:"Web search, then bio and proven collecting links"},
   {k:"news", label:"The desk's stories", desc:"Everything pulled about them so far"},
   {k:"rules", label:"Keyword rules", desc:"Turn the findings into tags (no AI)"}
 ];

@@ -241,14 +241,15 @@ _RESEARCH_SCHEMA = {
     "properties": {
         "bio": {"type": "string"},
         "categories": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["key", "level", "evidence", "sources"],
+            "type": "object", "additionalProperties": False, "required": ["key", "level", "proof", "evidence", "sources"],
             "properties": {"key": {"type": "string", "enum": list(CATEGORY_LABELS)},
                            "level": {"type": "string", "enum": ["active", "reported"]},
+                           "proof": {"type": "string", "enum": ["first_hand", "multiple_reputable", "weak"]},
                            "evidence": {"type": "string"},
                            "sources": {"type": "array", "items": {"type": "string"}}}}},
         "markers": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["kind", "label", "source"],
-            "properties": {"kind": {"type": "string", "enum": ["wealth", "aff"]},
+            "properties": {"kind": {"type": "string", "enum": ["aff"]},
                            "label": {"type": "string"}, "source": {"type": "string"}}}},
     },
 }
@@ -266,12 +267,37 @@ _RESEARCH_SYSTEM = (
     "   Leave a category out when the only link is a brand deal, endorsement, ambassador role, a product named after "
     "them, appearing on memorabilia, or a single passing mention. Medium or vague involvement does not qualify. "
     "A brand collaboration does not erase separate evidence that they own and buy pieces in that category.\n"
+    "   proof: how well the link is proven. first_hand = their own posts or words, an interview, a home tour, or an "
+    "auction or museum record of their buying, lending or consigning. multiple_reputable = at least two independent "
+    "reputable outlets (major newspapers and magazines, specialist press such as Robb Report, Hodinkee or Wine "
+    "Spectator). weak = anything less, such as one outlet, listicles, retailer or fan blogs, or unsourced lists.\n"
     "   evidence: one sentence naming the specific facts and dates. sources: where each fact came from "
     "(\"Instagram\", \"X\", a web page URL, \"Wikipedia\", \"Forbes\", \"SEC Form 4\", \"news story\").\n"
-    "3. markers: up to four short labels a specialist would act on, such as a link to an auction house, a museum "
-    "board seat, or a known collector in their circle. kind is \"wealth\" or \"aff\" (affiliation).\n"
+    "3. markers: at most three affiliations a specialist would act on, and only these kinds: a documented link to an "
+    "auction house (bought, sold or consigned there), a museum board, trustee or acquisitions-committee seat, or a "
+    "known collector in their close circle. Do not restate net worth, rankings, jobs, teams or charity work. "
+    "kind is always \"aff\".\n"
     "Never invent facts. If the records show nothing, return empty lists and a bio from what is known."
 )
+
+
+# Weak links stay saved but are not shown; set SHOW_WEAK_LINKS=true to see them.
+NOT_MEANINGFUL = re.compile(r"forbes|net worth|\brank|richest|billionaire|self-made|joins|joined|signed with|team|"
+                            r"foundation|charity", re.I)
+
+
+def proven(result):
+    """Categories worth acting on: first-hand proof or two or more reputable outlets."""
+    cats = (result or {}).get("categories") or []
+    if config.SHOW_WEAK_LINKS:
+        return cats
+    return [c for c in cats if c.get("proof", "multiple_reputable") != "weak"]
+
+
+def meaningful_markers(result):
+    """Affiliations a specialist would act on (auction houses, museum seats, collectors nearby); no restated facts."""
+    return [m for m in (result or {}).get("markers") or []
+            if config.SHOW_WEAK_LINKS or not NOT_MEANINGFUL.search(m.get("label", ""))][:3]
 
 
 def _fresh(hit):
@@ -394,9 +420,12 @@ def main(argv=None):
                 print(f"[{i}/{len(todo)}] {name}: failed ({(r or {}).get('error', 'unknown')[:120]})")
                 continue
             n_ok += 1
-            act = [CATEGORY_LABELS.get(c["key"], c["key"]) for c in r.get("categories", []) if c["level"] == "active"]
-            rep = [CATEGORY_LABELS.get(c["key"], c["key"]) for c in r.get("categories", []) if c["level"] == "reported"]
-            print(f"[{i}/{len(todo)}] {name}: active {', '.join(act) or '-'} | reported {', '.join(rep) or '-'}")
+            shown = proven(r)
+            act = [CATEGORY_LABELS.get(c["key"], c["key"]) for c in shown if c["level"] == "active"]
+            doc = [CATEGORY_LABELS.get(c["key"], c["key"]) for c in shown if c["level"] != "active"]
+            hidden = len(r.get("categories", [])) - len(shown)
+            print(f"[{i}/{len(todo)}] {name}: active {', '.join(act) or '-'} | proven {', '.join(doc) or '-'}"
+                  + (f" | {hidden} weak link{'s' if hidden != 1 else ''} hidden" if hidden else ""))
     mins = (time.time() - t0) / 60
     print(f"Done in {mins:.0f} min: {n_ok} researched, {n_err} failed. Estimated cost about ${n_ok * 0.05:.2f} of Claude "
           f"and {n_ok * (config.SOCIAL_PAGES + 1)} Scrape Creators credits at most. Restart or refresh the desk to see them.")

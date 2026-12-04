@@ -47,9 +47,11 @@ class ClaudeResearchTests(unittest.TestCase):
     def test_research_grades_categories_and_feeds_the_profile(self):
         db.put_person("nora vale", {"name": "Nora Vale", "found": True, "bio": "Nora Vale is an investor.", "socials": {}})
         verdict = {"bio": "Nora Vale is a New York investor who collects watches and wine.",
-                   "categories": [{"key": "watches", "level": "active", "evidence": "Posted her Patek purchase, 2026.", "sources": ["Instagram"]},
-                                  {"key": "wine", "level": "reported", "evidence": "Profiled as a Burgundy collector, 2021.", "sources": ["https://example.com/wine"]}],
-                   "markers": [{"kind": "aff", "label": "Consigned through Christie's (2025)", "source": "https://example.com/c"}]}
+                   "categories": [{"key": "watches", "level": "active", "proof": "first_hand", "evidence": "Posted her Patek purchase, 2026.", "sources": ["Instagram"]},
+                                  {"key": "handbags", "level": "reported", "proof": "weak", "evidence": "One listicle.", "sources": ["https://example.com/list"]},
+                                  {"key": "wine", "level": "reported", "proof": "multiple_reputable", "evidence": "Profiled as a Burgundy collector, 2021.", "sources": ["https://example.com/wine"]}],
+                   "markers": [{"kind": "aff", "label": "Consigned through Christie's (2025)", "source": "https://example.com/c"},
+                               {"kind": "aff", "label": "Forbes self-made list rank 10", "source": "Forbes"}]}
         client = mock.Mock()
         client.beta.messages.create.side_effect = [
             text_msg("searching", stop="pause_turn"),
@@ -67,11 +69,15 @@ class ClaudeResearchTests(unittest.TestCase):
         self.assertEqual(prof["claude_bio"], verdict["bio"])
         cats = {t[0]: t for t in prof["tags"] if t[0] not in ("wealth", "aff")}
         self.assertEqual(cats["watches"][1], ["claude", "social"])
-        self.assertTrue(cats["wine"][2].startswith("Reported:"))
+        self.assertTrue(cats["wine"][2].startswith("Proven (several reputable outlets):"))
+        self.assertNotIn("handbags", cats)                               # weak link: saved, not shown
+        self.assertEqual(len(out["categories"]), 3)
         labels = [t[1] for t in prof["tags"] if t[0] in ("wealth", "aff")]
         self.assertIn("Active collector: Watches", labels)
         self.assertNotIn("Active collector: Wine & Spirits", labels)
         self.assertIn("Consigned through Christie's (2025)", labels)
+        self.assertNotIn("Forbes self-made list rank 10", labels)        # restated facts are not links
+        self.assertTrue(prof["find"]["claude"][0].startswith("2 proven collecting links (1 active); 1 weak link hidden"))
 
         with mock.patch.object(cr, "_client", side_effect=AssertionError("cached")):
             self.assertEqual(cr.research("Nora Vale"), out)
