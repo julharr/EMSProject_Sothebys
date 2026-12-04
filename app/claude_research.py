@@ -486,8 +486,16 @@ def main(argv=None):
     ap.add_argument("--report", action="store_true", help="summarize research already done (no API calls)")
     ap.add_argument("--person", help="show everything saved for one person, hidden links included (no API calls)")
     ap.add_argument("--redo", help="research one person again now, ignoring the saved result")
+    ap.add_argument("--clear", action="store_true",
+                    help="delete all saved Claude research (stories, Wikipedia, Forbes and museum data stay)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    if args.clear:
+        db.init()
+        with db.connect() as conn:
+            n = conn.execute("DELETE FROM people WHERE name_key LIKE 'cr:%'").rowcount
+        print(f"Cleared saved Claude research for {n} people. Run --people N to research them again.")
+        return 0
     if args.report:
         db.init()
         return report()

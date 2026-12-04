@@ -170,5 +170,15 @@ class ClaudeResearchTests(unittest.TestCase):
         self.assertEqual(out["categories"], [])
 
 
+    def test_clear_removes_only_research(self):
+        db.put_person("cr:del me", {"checked_at": db.now_iso(), "categories": []})
+        db.put_person("del me", {"name": "Del Me", "found": False})
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cr.main(["--clear"]), 0)
+        self.assertIsNone(db.get_person("cr:del me"))
+        self.assertIsNotNone(db.get_person("del me"))
+
+
 if __name__ == "__main__":
     unittest.main()
