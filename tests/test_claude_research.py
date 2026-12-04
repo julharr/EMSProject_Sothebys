@@ -11,8 +11,9 @@ os.environ.setdefault("NEWSAPI_KEY", "test-key")
 from app import claude_research as cr, config, db, enrich, live  # noqa: E402
 
 
-def text_msg(text, stop="end_turn", citations=()):
-    return NS(stop_reason=stop, content=[NS(type="text", text=text, citations=list(citations))],
+def text_msg(text, stop="end_turn", citations=(), results=()):
+    blocks = [NS(type="web_search_tool_result", content=[NS(url=u) for u in results])] if results else []
+    return NS(stop_reason=stop, content=blocks + [NS(type="text", text=text, citations=list(citations))],
               usage=NS(input_tokens=1000, output_tokens=200))
 
 
@@ -55,7 +56,8 @@ class ClaudeResearchTests(unittest.TestCase):
         client = mock.Mock()
         client.beta.messages.create.side_effect = [
             text_msg("searching", stop="pause_turn"),
-            text_msg("She is a reported Burgundy collector.", citations=[NS(url="https://example.com/wine")]),
+            text_msg("She is a reported Burgundy collector.", citations=[NS(url="https://example.com/wine")],
+                     results=["https://example.com/wine"]),
             text_msg(json.dumps(verdict))]
         with mock.patch.object(cr, "_client", return_value=client):
             out = cr.research("Nora Vale", ["Nora Vale sells $40M stake"])
@@ -146,6 +148,21 @@ class ClaudeResearchTests(unittest.TestCase):
         db.put_person("tess orr", {"name": "Tess Orr", "found": True, "description": "American hedge fund manager"})
         self.assertEqual(live.role_for("Tess Orr", ["billionaire whose fund raised a stake in a chipmaker"]), "American hedge fund manager")
         self.assertEqual(live.role_for("Nobody Known", ["billionaire whose fund raised a stake in a chipmaker", "founder"]), "Founder")
+
+
+    def test_failed_web_search_is_retried_and_never_saved_as_memory(self):
+        db.put_person("una vale", {"name": "Una Vale", "found": False})
+        err = NS(stop_reason="end_turn", usage=NS(input_tokens=10, output_tokens=10), content=[
+            NS(type="web_search_tool_result", content=NS(error_code="too_many_requests")),
+            NS(type="text", text="From memory only, and unverified: she likes wine.", citations=[])])
+        client = mock.Mock()
+        client.beta.messages.create.return_value = err
+        with mock.patch.object(cr, "_client", return_value=client), mock.patch.object(cr.time, "sleep") as nap:
+            out = cr.research("Una Vale")
+        self.assertEqual(client.beta.messages.create.call_count, 3)          # three tries, then give up
+        self.assertEqual(nap.call_count, 3)
+        self.assertIn("too_many_requests", out["error"])                      # saved as a failure, retried tomorrow
+        self.assertEqual(out["categories"], [])
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ after RESEARCH_REFRESH_DAYS. RESEARCH_PER_DAY caps the background research.
 import json
 import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -213,8 +214,23 @@ def web_notes(client, name, context):
         "Report what reliable sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
         "bidding, lending to museums, attending fairs or auctions) from brand deals, endorsements, ambassador roles and "
         "products named after them, which do not count. Also note any link to an auction house or a well-known collector. "
-        "Say plainly when you find nothing. Be brief: notes, not an essay.")}]
-    texts, urls, done = [], [], []
+        "Say plainly when you find nothing. Be brief: notes, not an essay. Never answer from memory: if the searches "
+        "return no results or errors, reply only with the word SEARCH_FAILED.")}]
+    for attempt in range(3):                 # searches can fail on busy moments (rate limits): wait and retry
+        texts, urls, hits, errors = _search_once(client, messages)
+        failed = hits == 0 or "SEARCH_FAILED" in "".join(texts) or re.search(r"from memory", "".join(texts), re.I)
+        if not failed:
+            return "".join(texts).strip(), urls[:20]
+        log.warning("Web search for %s returned no results (attempt %d%s)", name, attempt + 1,
+                    f"; errors: {', '.join(errors)}" if errors else "")
+        time.sleep(20 * (attempt + 1))
+    raise RuntimeError("web search returned no results" + (f" ({', '.join(sorted(set(errors)))})" if errors else "")
+                       + "; check that web search is allowed in the Claude Console, or lower RESEARCH_WORKERS")
+
+
+def _search_once(client, messages):
+    """One research turn with web search. Returns texts, URLs, number of search results, and search error codes."""
+    texts, urls, done, hits, errors = [], [], [], 0, []
     for _ in range(3):                       # resume server-side search loops that pause
         msg = client.beta.messages.create(model=config.RESEARCH_MODEL, max_tokens=16000,
                                           **config.claude_fallback_args(config.RESEARCH_MODEL),
@@ -226,8 +242,13 @@ def web_notes(client, name, context):
                 texts.append(b.text)
                 found += [getattr(c, "url", None) for c in getattr(b, "citations", None) or []]
                 found += re.findall(r"https?://[^\s)\]>\"']+", b.text)      # filtered search cites links inline
-            elif b.type == "web_search_tool_result" and isinstance(getattr(b, "content", None), list):
-                found += [getattr(r, "url", None) for r in b.content]
+            elif b.type == "web_search_tool_result":
+                content = getattr(b, "content", None)
+                if isinstance(content, list):
+                    hits += len(content)
+                    found += [getattr(r, "url", None) for r in content]
+                elif getattr(content, "error_code", None):      # failed searches come back as errors, not exceptions
+                    errors.append(str(content.error_code))
             for u in found:
                 if u and u.rstrip(".,") not in urls:
                     urls.append(u.rstrip(".,"))
@@ -235,7 +256,7 @@ def web_notes(client, name, context):
             break
         done += list(msg.content)            # send the paused turn back unchanged; the server resumes it
         messages = messages[:1] + [{"role": "assistant", "content": done}]
-    return "".join(texts).strip(), urls[:20]
+    return texts, urls, hits, errors
 
 
 _RESEARCH_SCHEMA = {
@@ -340,11 +361,7 @@ def research(name, story_texts=(), force=False):
     client = _client()
     try:
         social = social_posts(name)
-        try:
-            notes, urls = web_notes(client, name, context)
-        except Exception as e:                # e.g. web search not enabled for the organization
-            log.warning("Claude web search failed for %s: %s", name, e)
-            notes, urls = f"(web search unavailable: {e})", []
+        notes, urls = web_notes(client, name, context)   # no results -> the attempt fails and is retried tomorrow
         records = {
             "name": name,
             "wikipedia": {"summary": wiki.get("bio"), "description": wiki.get("description"),

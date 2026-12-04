@@ -75,7 +75,7 @@ RESEARCH_WEB_SEARCHES = int(os.getenv("RESEARCH_WEB_SEARCHES", "6"))  # per pers
 # Model for people research (judgment-heavy, so a step up from the Haiku that sorts headlines).
 RESEARCH_MODEL = os.getenv("RESEARCH_MODEL", "claude-sonnet-5-5").strip()
 RESEARCH_PER_DAY = int(os.getenv("RESEARCH_PER_DAY", "25"))          # background research cap (profile builder not capped)
-RESEARCH_WORKERS = int(os.getenv("RESEARCH_WORKERS", "4"))           # people researched at the same time
+RESEARCH_WORKERS = int(os.getenv("RESEARCH_WORKERS", "2"))           # people researched at the same time (web search rate limits)
 RESEARCH_REFRESH_DAYS = int(os.getenv("RESEARCH_REFRESH_DAYS", "30"))
 # Show only proven collecting links (first-hand, or two or more reputable outlets). true also shows weak ones.
 SHOW_WEAK_LINKS = os.getenv("SHOW_WEAK_LINKS", "false").lower() in ("1", "true", "yes")
