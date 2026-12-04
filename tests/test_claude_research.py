@@ -101,5 +101,19 @@ class ClaudeResearchTests(unittest.TestCase):
         self.assertEqual(art["classifier"], "rules+claude")       # the keyword refresh leaves it alone now
 
 
+    def test_batch_command_researches_top_people_and_skips_done_ones(self):
+        people = {"p:a": {"name": "Ann Rich", "signal": "buy", "worth": 5e9}, "p:b": {"name": "Bo Less", "signal": "buy", "worth": 1e8},
+                  "p:c": {"name": "Cy Cons", "signal": "consign"}}
+        stories = [{"person": "p:a", "pulled": "2026-12-01", "headline": "Ann Rich sells stake", "summary": ""},
+                   {"person": "p:b", "pulled": "2026-12-02", "headline": "Bo Less IPO", "summary": ""}]
+        db.put_person("cr:bo less", {"checked_at": db.now_iso(), "categories": [], "markers": [], "bio": ""})
+        seen = []
+        fake = lambda name, texts=(): seen.append(name) or {"categories": [{"key": "wine", "level": "active"}], "markers": [], "bio": "x"}
+        with mock.patch("app.live.stories_and_people", return_value=(stories, people)), \
+             mock.patch.object(cr, "research", side_effect=fake), mock.patch("app.live.fetch_sources"):
+            self.assertEqual(cr.main(["--people", "5", "--workers", "2"]), 0)
+        self.assertEqual(seen, ["Ann Rich"])          # Bo Less already done; consignment people never researched
+
+
 if __name__ == "__main__":
     unittest.main()

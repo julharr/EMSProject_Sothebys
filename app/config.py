@@ -68,6 +68,7 @@ SCRAPECREATORS_API_KEY = os.getenv("SCRAPECREATORS_API_KEY", "").strip()
 SOCIAL_PAGES = int(os.getenv("SOCIAL_PAGES", "25"))                 # Instagram pages of 12 posts (1 credit each); ~1 year for busy posters
 RESEARCH_WEB_SEARCHES = int(os.getenv("RESEARCH_WEB_SEARCHES", "4"))  # per person; $10 per 1,000 searches
 RESEARCH_PER_DAY = int(os.getenv("RESEARCH_PER_DAY", "25"))          # background research cap (profile builder not capped)
+RESEARCH_WORKERS = int(os.getenv("RESEARCH_WORKERS", "4"))           # people researched at the same time
 RESEARCH_REFRESH_DAYS = int(os.getenv("RESEARCH_REFRESH_DAYS", "30"))
 # Models that accept the server-side refusal fallback; others (Haiku) are called without it.
 FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")

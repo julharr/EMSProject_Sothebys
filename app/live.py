@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -526,8 +527,10 @@ def _worker():
             for name in _due()[:config.PROFILES_PER_PULL]:
                 fetch_sources(name)
                 time.sleep(1)       # be polite to free public APIs
-            for name, texts in _research_due():
-                claude_research.research(name, texts)
+            due = _research_due()
+            if due:
+                with ThreadPoolExecutor(max_workers=max(1, config.RESEARCH_WORKERS)) as pool:
+                    list(pool.map(lambda nt: claude_research.research(*nt), due))
             for name in _bio_due()[:config.PROFILES_PER_PULL]:
                 enrich.profile(name)
                 time.sleep(1)

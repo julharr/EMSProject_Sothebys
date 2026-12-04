@@ -329,3 +329,66 @@ def research(name, story_texts=(), force=False):
               "tokens": {"input": getattr(usage, "input_tokens", None), "output": getattr(usage, "output_tokens", None)}}
     db.put_person(key, result)
     return result
+
+
+# --- one-off batch run ------------------------------------------------------------------
+
+def main(argv=None):
+    """python -m app.claude_research --people 100
+
+    Research the N most promising buy-signal people on the desk now (highest net worth first, then the
+    newest stories), several at a time. People researched in the last RESEARCH_REFRESH_DAYS are skipped
+    at no cost. Ignores RESEARCH_PER_DAY. Needs the same .env as the server."""
+    import argparse
+    import time
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from . import live
+    ap = argparse.ArgumentParser(description="Run Claude research on the top buy-signal people now")
+    ap.add_argument("--people", type=int, default=25, help="how many people (default 25)")
+    ap.add_argument("--workers", type=int, default=config.RESEARCH_WORKERS, help="people at the same time")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    if not enabled():
+        print("Claude research is off: set ANTHROPIC_API_KEY and FREE_APIS_ONLY=false in .env.")
+        return 1
+    db.init()
+    stories, people = live.stories_and_people()
+    buyers = [(pid, p) for pid, p in people.items() if p["signal"] == "buy"]
+    newest = {}
+    for s in stories:
+        newest[s["person"]] = max(newest.get(s["person"], ""), s["pulled"])
+    buyers.sort(key=lambda x: (x[1].get("worth") or 0, newest.get(x[0], "")), reverse=True)   # richest, then newest
+    picked = buyers[:args.people]
+    todo = [(p["name"], [f"{s['headline']}. {s['summary']}" for s in stories if s["person"] == pid])
+            for pid, p in picked if not ((cached(p["name"]) or {}) and _fresh(cached(p["name"])) and not cached(p["name"]).get("error"))]
+    print(f"{len(buyers)} buy-signal people on the desk; {len(picked)} picked, {len(picked) - len(todo)} already done, "
+          f"{len(todo)} to research with {args.workers} at a time.")
+    if not config.SCRAPECREATORS_API_KEY:
+        print("No SCRAPECREATORS_API_KEY: social posts are skipped (web search and records only).")
+    t0, n_ok, n_err = time.time(), 0, 0
+
+    def one(item):
+        name, texts = item
+        if db.get_person(name_key(name)) is None:        # make sure the free sources ran first
+            live.fetch_sources(name)
+        return name, research(name, texts)
+
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        for i, fut in enumerate(as_completed([pool.submit(one, it) for it in todo]), 1):
+            name, r = fut.result()
+            if not r or r.get("error"):
+                n_err += 1
+                print(f"[{i}/{len(todo)}] {name}: failed ({(r or {}).get('error', 'unknown')[:120]})")
+                continue
+            n_ok += 1
+            act = [CATEGORY_LABELS.get(c["key"], c["key"]) for c in r.get("categories", []) if c["level"] == "active"]
+            rep = [CATEGORY_LABELS.get(c["key"], c["key"]) for c in r.get("categories", []) if c["level"] == "reported"]
+            print(f"[{i}/{len(todo)}] {name}: active {', '.join(act) or '-'} | reported {', '.join(rep) or '-'}")
+    mins = (time.time() - t0) / 60
+    print(f"Done in {mins:.0f} min: {n_ok} researched, {n_err} failed. Estimated cost about ${n_ok * 0.05:.2f} of Claude "
+          f"and {n_ok * (config.SOCIAL_PAGES + 1)} Scrape Creators credits at most. Restart or refresh the desk to see them.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

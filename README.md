@@ -40,7 +40,8 @@ without spending requests. "Pull now" simulates the next pull.
   words, recent) or **reported** (press says so). It reads the person's own Instagram and X posts that mention
   collectibles (via Scrape Creators, `SCRAPECREATORS_API_KEY`; accounts are taken only from Wikidata, never
   guessed) and runs a few web searches. Brand deals and endorsements never count. About $0.03–0.06 a person;
-  `RESEARCH_PER_DAY` caps background research (`app/claude_research.py`).
+  `RESEARCH_PER_DAY` caps background research (`app/claude_research.py`). To research a set number of people
+  right away (richest first, already-researched people skipped), run `python3 -m app.claude_research --people 100`.
 
   To see whether each free source answers from your computer (without using NewsAPI requests), run
   `python3 -m app.check_sources`.
