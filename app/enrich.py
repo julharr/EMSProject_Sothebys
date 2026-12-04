@@ -120,6 +120,25 @@ def _item_ids(claims, prop):
     return out
 
 
+def _strings(claims, prop):
+    out = []
+    for c in claims.get(prop, []):
+        v = c.get("mainsnak", {}).get("datavalue", {}).get("value")
+        if isinstance(v, str) and v:
+            out.append(v)
+    return out
+
+
+def _socials(claims):
+    """Official accounts recorded on Wikidata: Instagram username (P2003), X username (P2002)."""
+    s = {}
+    for prop, site in (("P2003", "instagram"), ("P2002", "x")):
+        vals = _strings(claims, prop)
+        if vals:
+            s[site] = vals[0]
+    return s
+
+
 def _time(claims, prop):
     for c in claims.get(prop, []):
         v = c.get("mainsnak", {}).get("datavalue", {}).get("value")
@@ -184,6 +203,7 @@ def _build(name, title, summary, claims):
         "died": _time(claims, "P570"),
         "occupations": [labels[q]["name"] for q in occ_ids if q in labels],
         "net_worth": _net_worth(claims),
+        "socials": _socials(claims),
         "family": {
             "spouses": people("spouses"),
             "parents": people("father") + people("mother"),

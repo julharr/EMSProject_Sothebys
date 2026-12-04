@@ -24,7 +24,8 @@
       tags, credits:[],
       find:{wikipedia:["Concept data: fictional profile"], forbes:[rank?`On the Forbes list: ${rank}, ${money(worth)} (31 Aug 2026)`:"Not on the Forbes billionaires list"],
             sec:["No Form 4 insider sales on file"], met:["Concept data: fictional credit lines"], cleveland:["No credit lines naming them"],
-            harvard:["No credit lines naming them"], news:["No stories pulled for this name"], rules:[`${tags.length} tags from keyword rules (no AI)`]}};
+            harvard:["No credit lines naming them"], news:["No stories pulled for this name"], rules:[`${tags.length} tags from keyword rules (no AI)`],
+            social:["Concept data: no account on Wikidata"], claude:["Concept data: Claude research runs in the live desk when turned on"]}};
   }
 
   function live(){

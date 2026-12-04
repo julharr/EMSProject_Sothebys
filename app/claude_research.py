@@ -1,0 +1,330 @@
+"""Optional, paid Claude steps. On only when ANTHROPIC_API_KEY is set and FREE_APIS_ONLY=false.
+
+1. clean_names()  Fix the people named in stored keyword-classified signal stories (one batched call
+                  per 40 stories): real individuals only, full names as written, principal first.
+2. research(name) For a buy-signal person:
+                  a. social posts: their Instagram and X accounts, taken only from Wikidata (so the
+                     desk never attaches the wrong person's account), pulled through Scrape Creators
+                     (SCRAPECREATORS_API_KEY) and filtered on this computer to posts that mention a
+                     collecting category, so Claude reads ~40 posts instead of 300;
+                  b. Claude web search (a few searches) for press reports of collecting;
+                  c. one structured Claude call that turns everything the desk knows into a short,
+                     factual bio and collecting categories graded "active" or "reported". Brand deals,
+                     endorsements and products named after the person never count.
+Results are cached per person (people table, keys "cr:<name>" and "social:<name>") and refreshed
+after RESEARCH_REFRESH_DAYS. RESEARCH_PER_DAY caps the background research.
+"""
+import json
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from . import config, db, enrich, rtb, edgar
+from .enrich import name_key
+
+log = logging.getLogger(__name__)
+
+SC_BASE = "https://api.scrapecreators.com"
+CATEGORY_LABELS = {
+    "contemporary": "Contemporary", "impmod": "Impressionist & Modern", "british": "British Masters",
+    "oldmasters": "Old Masters", "asian": "Asian Art", "latam": "Latin American Art",
+    "african": "African Modern & Contemporary", "islamic": "Islamic & Middle Eastern Art", "photos": "Photographs",
+    "design": "Design & Decorative Arts", "americana": "Americana", "books": "Books & Manuscripts",
+    "jewelry": "Jewelry", "watches": "Watches", "cars": "Collectible Cars", "wine": "Wine & Spirits",
+    "handbags": "Handbags & Accessories", "prints": "Prints & Multiples", "sports": "Sports Memorabilia",
+    "streetwear": "Sneakers & Streetwear",
+}
+# Words that make a post worth sending to Claude (anything about owning, buying or seeing collectibles).
+POST_FILTER = re.compile(
+    r"collect|auction|sotheby|christie|phillips|bonhams|gallery|museum|exhibit|art basel|frieze|\bart\b|artist|painting|"
+    r"sculpt|basquiat|warhol|picasso|kaws|wine|vino|cellar|bottle|vintage|burgundy|bordeaux|napa|champagne|whisk|"
+    r"watch\b|watches|timepiece|rolex|patek|audemars|richard mille|cartier|horolog|jewel|diamond|ferrari|porsche|"
+    r"lamborghini|bugatti|maybach|mclaren|concours|pebble beach|classic car|my collection|first edition|manuscript|"
+    r"herm[eè]s|birkin|memorabilia|sneaker|grail|design|architect|antique|photograph", re.I)
+
+
+def enabled():
+    return config.USE_CLAUDE and config.CLAUDE_RESEARCH
+
+
+def _client():
+    import anthropic
+    return anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+
+
+def _structured(client, system, user, schema, effort="medium", max_tokens=16000):
+    msg = client.beta.messages.create(
+        model=config.CLAUDE_MODEL, max_tokens=max_tokens, **config.claude_fallback_args(),
+        thinking={"type": "adaptive"},
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+        system=system, messages=[{"role": "user", "content": user}],
+    )
+    if msg.stop_reason in ("refusal", "max_tokens"):
+        raise RuntimeError(f"stop_reason={msg.stop_reason}")
+    text = next(b.text for b in msg.content if b.type == "text")
+    return json.loads(text), msg.usage
+
+
+# --- 1. name cleanup --------------------------------------------------------------------
+
+_NAMES_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["stories"],
+    "properties": {"stories": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["id", "people"],
+        "properties": {"id": {"type": "integer"}, "people": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["name", "role"],
+            "properties": {"name": {"type": "string"}, "role": {"type": "string"}}}}}}}},
+}
+_NAMES_SYSTEM = (
+    "You check the people a keyword script pulled from news headlines for an auction house's client team. "
+    "For each story, return the individual people it is about, the principal first: the person whose wealth or "
+    "assets are affected. Write each name in full exactly as the story spells it, without titles or descriptors "
+    "(\"Nigel Ashcombe\", not \"Sir Nigel Ashcombe\" or \"billionaire Nigel Ashcombe\"). If the story gives only a "
+    "surname for someone named in full elsewhere in it, use the full name. Never list companies, apps, brands, funds, "
+    "teams, buildings or places, even when they look like names (\"Cash App\" is not a person). Drop words that are "
+    "not part of the name (\"Inside Jensen Huang\" is \"Jensen Huang\"). Role is a short phrase such as \"founder "
+    "selling stake\", \"heir\" or \"deceased\". Use only the story text; return an empty list when no individual is named."
+)
+
+
+def clean_names(limit=200):
+    """Re-check people names in stored keyword-classified signal stories. Returns how many changed."""
+    if not config.USE_CLAUDE:
+        return 0
+    with db.connect() as conn:
+        rows = conn.execute("""SELECT id, title, description, people FROM articles WHERE classifier='rules'
+                               AND event_type IS NOT NULL ORDER BY id DESC LIMIT ?""", (limit,)).fetchall()
+    if not rows:
+        return 0
+    client, changed = _client(), 0
+    for i in range(0, len(rows), 40):
+        batch = rows[i:i + 40]
+        payload = [{"id": r["id"], "headline": r["title"], "description": r["description"] or "",
+                    "names_found_by_script": [p.get("name") for p in json.loads(r["people"] or "[]")]} for r in batch]
+        try:
+            out, _ = _structured(client, _NAMES_SYSTEM, "Stories:\n" + json.dumps(payload, ensure_ascii=False),
+                                 _NAMES_SCHEMA, effort="low")
+        except Exception as e:                      # keep the script's names if Claude is unavailable
+            log.warning("Claude name cleanup failed: %s", e)
+            return changed
+        fixed = {s["id"]: s["people"][:4] for s in out.get("stories", [])}
+        with db.connect() as conn:
+            for r in batch:
+                if r["id"] in fixed:
+                    conn.execute("UPDATE articles SET people=?, classifier='rules+claude' WHERE id=?",
+                                 (json.dumps(fixed[r["id"]]), r["id"]))
+                    changed += int(json.dumps(fixed[r["id"]]) != r["people"])
+    log.info("Claude name cleanup: %d stories checked, %d changed", len(rows), changed)
+    return changed
+
+
+# --- 2a. social posts -------------------------------------------------------------------
+
+def _sc_get(path, **params):
+    r = requests.get(SC_BASE + path, params=params, headers={"x-api-key": config.SCRAPECREATORS_API_KEY}, timeout=90)
+    r.raise_for_status()
+    return r.json()
+
+
+def social_accounts(name):
+    """Instagram and X handles recorded on Wikidata (never guessed from the name)."""
+    wiki = db.get_person(name_key(name)) or {}
+    if wiki.get("found") and "socials" not in wiki:       # cached before handles were stored: look up again
+        try:
+            wiki = enrich._lookup(name)
+            db.put_person(name_key(name), wiki)
+        except requests.RequestException:
+            return {}
+    return wiki.get("socials") or {}
+
+
+def social_posts(name):
+    """Recent posts that mention a collecting category, from the person's own accounts. Cached."""
+    key = f"social:{name_key(name)}"
+    hit = db.get_person(key)
+    if hit and _fresh(hit):
+        return hit
+    acct = social_accounts(name)
+    out = {"accounts": acct, "posts": [], "scanned": 0, "checked_at": db.now_iso()}
+    if not config.SCRAPECREATORS_API_KEY or not acct:
+        out["note"] = "No Scrape Creators key" if not config.SCRAPECREATORS_API_KEY else "No Instagram or X account on Wikidata"
+        db.put_person(key, out)
+        return out
+    try:
+        if acct.get("instagram"):
+            cursor = None
+            for _ in range(config.SOCIAL_PAGES):
+                params = {"handle": acct["instagram"]}
+                if cursor:
+                    params["next_max_id"] = cursor
+                d = _sc_get("/v2/instagram/user/posts", **params)
+                for it in d.get("items") or []:
+                    cap = it.get("caption")
+                    text = (cap or {}).get("text", "") if isinstance(cap, dict) else (cap or "")
+                    loc = (it.get("location") or {}).get("name") or ""
+                    out["scanned"] += 1
+                    if POST_FILTER.search(f"{text} {loc}"):
+                        when = datetime.fromtimestamp(it.get("taken_at") or 0, timezone.utc).date().isoformat()
+                        out["posts"].append({"site": "instagram", "date": when, "text": text[:500], "place": loc,
+                                             "url": f"https://www.instagram.com/p/{it.get('code')}/"})
+                cursor = d.get("next_max_id")
+                if not d.get("more_available") or not cursor:
+                    break
+        if acct.get("x"):
+            d = _sc_get("/v1/twitter/user-tweets", handle=acct["x"])
+            for t in d.get("tweets") or []:
+                leg = t.get("legacy") or t
+                text = leg.get("full_text") or leg.get("text") or ""
+                out["scanned"] += 1
+                if POST_FILTER.search(text):
+                    out["posts"].append({"site": "x", "date": (leg.get("created_at") or "")[-4:], "text": text[:500],
+                                         "url": f"https://x.com/{acct['x']}/status/{t.get('rest_id') or leg.get('id_str') or ''}"})
+    except requests.RequestException as e:
+        log.warning("Scrape Creators failed for %s: %s", name, e)
+        out["note"] = f"Scrape Creators error: {e}"
+    out["posts"] = out["posts"][:60]
+    db.put_person(key, out)
+    return out
+
+
+# --- 2b/2c. web search and the structured verdict -----------------------------------------
+
+def _web_search_tool():
+    kind = "web_search_20250305" if config.CLAUDE_MODEL.startswith("claude-haiku") else "web_search_20260209"
+    return {"type": kind, "name": "web_search", "max_uses": config.RESEARCH_WEB_SEARCHES}
+
+
+def web_notes(client, name, context):
+    """Claude searches the web for reports of the person's collecting. Returns (notes, source URLs)."""
+    if config.RESEARCH_WEB_SEARCHES <= 0:
+        return "", []
+    cats = ", ".join(CATEGORY_LABELS.values())
+    messages = [{"role": "user", "content": (
+        f"Research whether {name} ({context}) personally collects or buys in any of these categories: {cats}. "
+        f"Use at most {config.RESEARCH_WEB_SEARCHES} web searches; aim them at the categories most likely to matter. "
+        "Report what reliable sources say, with dates. Separate personal collecting and buying (owning pieces, a cellar, "
+        "bidding, lending to museums, attending fairs or auctions) from brand deals, endorsements, ambassador roles and "
+        "products named after them, which do not count. Also note any link to an auction house or a well-known collector. "
+        "Say plainly when you find nothing. Be brief: notes, not an essay.")}]
+    texts, urls, done = [], [], []
+    for _ in range(3):                       # resume server-side search loops that pause
+        msg = client.beta.messages.create(model=config.CLAUDE_MODEL, max_tokens=8000, **config.claude_fallback_args(),
+                                          thinking={"type": "adaptive"}, output_config={"effort": "low"},
+                                          tools=[_web_search_tool()], messages=messages)
+        for b in msg.content:
+            if b.type == "text":
+                texts.append(b.text)
+                for c in getattr(b, "citations", None) or []:
+                    if getattr(c, "url", None) and c.url not in urls:
+                        urls.append(c.url)
+        if msg.stop_reason != "pause_turn":
+            break
+        done += list(msg.content)            # send the paused turn back unchanged; the server resumes it
+        messages = messages[:1] + [{"role": "assistant", "content": done}]
+    return "\n".join(texts).strip(), urls[:15]
+
+
+_RESEARCH_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["bio", "categories", "markers"],
+    "properties": {
+        "bio": {"type": "string"},
+        "categories": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["key", "level", "evidence", "sources"],
+            "properties": {"key": {"type": "string", "enum": list(CATEGORY_LABELS)},
+                           "level": {"type": "string", "enum": ["active", "reported"]},
+                           "evidence": {"type": "string"},
+                           "sources": {"type": "array", "items": {"type": "string"}}}}},
+        "markers": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["kind", "label", "source"],
+            "properties": {"kind": {"type": "string", "enum": ["wealth", "aff"]},
+                           "label": {"type": "string"}, "source": {"type": "string"}}}},
+    },
+}
+_RESEARCH_SYSTEM = (
+    "You are a research analyst on an auction house's client-development team. From the records supplied, write:\n"
+    "1. bio: two or three plain, factual sentences on who the person is, what their wealth comes from, and anything "
+    "relevant to collecting. No praise, no speculation; use only the records.\n"
+    "2. categories: the collecting categories with real evidence. Grade each one:\n"
+    "   - active: their own posts or words show them owning, buying, commissioning or collecting it, or attending "
+    "collector events (auctions, fairs, concours), within roughly the last three years; or several independent "
+    "sources describe current collecting.\n"
+    "   - reported: reliable press describes them as a collector of it, but nothing recent or first-hand.\n"
+    "   Leave a category out when the only link is a brand deal, endorsement, ambassador role, a product named after "
+    "them, appearing on memorabilia, or a single passing mention. Medium or vague involvement does not qualify.\n"
+    "   evidence: one sentence naming the specific facts and dates. sources: where each fact came from "
+    "(\"Instagram\", \"X\", a web page URL, \"Wikipedia\", \"Forbes\", \"SEC Form 4\", \"news story\").\n"
+    "3. markers: up to four short labels a specialist would act on, such as a link to an auction house, a museum "
+    "board seat, or a known collector in their circle. kind is \"wealth\" or \"aff\" (affiliation).\n"
+    "Never invent facts. If the records show nothing, return empty lists and a bio from what is known."
+)
+
+
+def _fresh(hit):
+    """Results are reused for RESEARCH_REFRESH_DAYS; a failed attempt is retried after a day, not every minute."""
+    when = hit.get("checked_at")
+    days = 1 if hit.get("error") else config.RESEARCH_REFRESH_DAYS
+    return bool(when) and datetime.now(timezone.utc) - datetime.fromisoformat(when) < timedelta(days=days)
+
+
+def cached(name):
+    return db.get_person(f"cr:{name_key(name)}")
+
+
+def done_today():
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+    with db.connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM people WHERE name_key LIKE 'cr:%' AND fetched_at >= ?",
+                            (since,)).fetchone()[0]
+
+
+def research(name, story_texts=(), force=False):
+    """Social posts + web search + structured verdict for one person. Cached; returns the result or None."""
+    key = f"cr:{name_key(name)}"
+    hit = db.get_person(key)
+    if hit and _fresh(hit) and not force:
+        return hit
+    if not enabled():
+        return hit
+    wiki = db.get_person(name_key(name)) or {}
+    fb = rtb.cached(name) if config.RTB_ENABLED else None
+    sec = edgar.insiders_for(name)
+    credits = [c for p in ("met", "cma", "ham") for c in ((db.get_person(f"{p}:{name_key(name)}") or {}).get("credits") or [])]
+    context = wiki.get("description") or ", ".join(wiki.get("occupations") or []) or "named in recent news"
+    client = _client()
+    try:
+        social = social_posts(name)
+        try:
+            notes, urls = web_notes(client, name, context)
+        except Exception as e:                # e.g. web search not enabled for the organization
+            log.warning("Claude web search failed for %s: %s", name, e)
+            notes, urls = f"(web search unavailable: {e})", []
+        records = {
+            "name": name,
+            "wikipedia": {"summary": wiki.get("bio"), "description": wiki.get("description"),
+                          "occupations": wiki.get("occupations"), "born": wiki.get("born"),
+                          "net_worth": wiki.get("net_worth"), "family": wiki.get("family")} if wiki.get("found") else None,
+            "forbes": {"rank": fb.get("rank"), "net_worth_millions": fb.get("networth"), "as_of": fb.get("listed"),
+                       "profile": fb.get("info")} if fb else None,
+            "sec_form4": [{k: r.get(k) for k in ("issuer", "role", "sale_value", "holdings_value", "filed_at")} for r in sec[:5]],
+            "museum_credit_lines": [{"museum": c.get("museum"), "credit": c.get("credit"), "department": c.get("department")}
+                                    for c in credits[:12]],
+            "news_stories": list(story_texts)[:8],
+            "own_social_posts_mentioning_collectibles": social.get("posts", []),
+            "web_search_notes": notes, "web_sources": urls,
+        }
+        out, usage = _structured(client, _RESEARCH_SYSTEM, json.dumps(records, ensure_ascii=False, default=str),
+                                 _RESEARCH_SCHEMA)
+    except Exception as e:
+        log.warning("Claude research failed for %s: %s", name, e)
+        failed = {"error": str(e)[:300], "checked_at": db.now_iso(), "bio": "", "categories": [], "markers": [],
+                  "model": config.CLAUDE_MODEL, "web_sources": [], "social": {}}
+        db.put_person(key, failed)
+        return failed
+    result = {**out, "model": config.CLAUDE_MODEL, "checked_at": db.now_iso(), "web_sources": urls,
+              "social": {"accounts": social.get("accounts"), "scanned": social.get("scanned", 0),
+                         "matched": len(social.get("posts", [])), "note": social.get("note")},
+              "tokens": {"input": getattr(usage, "input_tokens", None), "output": getattr(usage, "output_tokens", None)}}
+    db.put_person(key, result)
+    return result

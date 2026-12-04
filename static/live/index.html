@@ -478,7 +478,7 @@ footer button{background:none;border:0;color:var(--ink-3);text-decoration:underl
   <!-- PROFILE BUILDER -->
   <section class="page" id="page-builder">
     <h1 class="pg">Profile builder</h1>
-    <p class="lede">Buy signals continue here. The builder looks a person up on Wikipedia, Wikidata and three museum collections (The Met, Cleveland and Harvard), then keyword rules turn the findings into collecting, wealth and affiliation tags. Free sources only, no AI.</p>
+    <p class="lede">Buy signals continue here. The builder looks a person up on Wikipedia, Wikidata and three museum collections (The Met, Cleveland and Harvard), plus the Forbes list and SEC filings, then keyword rules turn the findings into collecting, wealth and affiliation tags. When Claude is turned on, it also reads the person's own social posts and a few web searches, grades each collecting category as active or reported, and writes the bio.</p>
     <div class="pb-grid">
       <div class="panel">
         <label class="fl" for="pbPick">Person from a story</label>
@@ -591,9 +591,9 @@ const SOURCES = [
   {k:"harvard", label:"Harvard Art Museums API", used:"In use (free key)", gives:"Credit lines naming the person and the departments of those works", real:"Free key; set HARVARD_API_KEY in .env"},
   {k:"sec", label:"SEC EDGAR (Form 4 insider filings)", used:"In use", gives:"Insider stock sales over $5M become buy signals; shares still held give a floor on net worth; role and company", real:"Free, no key; the SEC asks for an email in CONTACT in .env. US public-company insiders only"},
   {k:"rules", label:"Keyword rules", used:"In use", gives:"Turn the findings into collecting tags and markers", real:"Runs locally; no AI"},
-  {k:"social", label:"Social media API", used:"Not used (paid)", gives:"Event attendance, collecting posts", real:"X API is pay per use; Instagram cannot look up individuals"},
+  {k:"social", label:"Social media (Scrape Creators)", used:"Optional (paid)", gives:"Recent Instagram and X posts from the person's own accounts that mention collectibles; accounts come only from Wikidata, so posts are never pinned on the wrong person", real:"Needs SCRAPECREATORS_API_KEY and Claude turned on. About 10 credits a person (10 pages of posts)"},
   {k:"forbes", label:"Forbes real-time billionaires (via rtb-api)", used:"In use", gives:"Net worth, rank, self-made, title, residence and children for about 5,000 billionaires", real:"Free, no key: a community copy of Forbes data on GitHub (MIT), updated about monthly, so each figure shows its list date. Billionaires only. Production use needs a Forbes data licence"},
-  {k:"claude", label:"Claude", used:"Not used (paid)", gives:"AI tagging and research briefs", real:"Turn on later by setting FREE_APIS_ONLY=false"}
+  {k:"claude", label:"Claude (Haiku 5.5 by default)", used:"Optional (paid)", gives:"Cleans up the names pulled from articles, writes short factual bios, and grades collecting categories as active or reported from social posts, a few web searches and everything else on file", real:"Needs ANTHROPIC_API_KEY and FREE_APIS_ONLY=false. About $0.03–0.06 a person; RESEARCH_PER_DAY caps it"}
 ];
 const SRC_LABEL = Object.fromEntries(SOURCES.map(s=>[s.k,s.label]));
 
@@ -715,6 +715,12 @@ const tagHtml = t => t.tier ? `<span class="tag ${TIERS[t.tier].cls}${t.unv?" un
 const CC_BY_SA = "https://creativecommons.org/licenses/by-sa/4.0/";
 /* Short bio: first two sentences of the Wikipedia intro + Wikidata facts, credited as the licenses require. */
 function bioBlock(p){
+  if(p.claude_bio){
+    const facts = (p.bio_facts||[]).map(([k,v])=>`<span>${esc(k)}</span><b>${esc(v)}</b>`).join("");
+    const based = ["Wikipedia (CC BY-SA 4.0)", p.worthSource==="forbes"?"Forbes":"", "SEC filings", "news", (p.claude_sources||[]).length?`${p.claude_sources.length} web sources`:"", "their own posts"].filter(Boolean).join(", ");
+    return `<p style="margin:0">${esc(p.claude_bio)}</p>${facts?`<div class="facts">${facts}</div>`:""}
+      <p class="note" style="margin:8px 0 0">Written by Claude from ${esc(based)}${p.wikipedia_url?` (<a class="lnk" href="${esc(p.wikipedia_url)}" target="_blank" rel="noopener noreferrer">Wikipedia page</a>)`:""}. Verify before outreach.</p>`;
+  }
   const facts = (p.bio_facts||[]).map(([k,v])=>`<span>${esc(k)}</span><b>${esc(v)}</b>`).join("");
   if(!p.short_bio) return facts
     ? `<div class="facts" style="margin-top:0">${facts}</div><p class="note" style="margin:8px 0 0">No Wikipedia page found. Facts from the Forbes profile (via rtb-api). Verify before outreach.</p>`
@@ -942,6 +948,8 @@ const STEPS = [
   {k:"harvard", label:"Harvard Art Museums API", desc:"Credit lines naming them, and the works' departments"},
   {k:"forbes", label:"Forbes billionaires list (rtb-api)", desc:"Net worth, rank, residence, family"},
   {k:"sec", label:"SEC EDGAR Form 4 filings", desc:"Insider sales, shares still held, role and company"},
+  {k:"social", label:"Social media (Scrape Creators)", desc:"Their own posts that mention collectibles"},
+  {k:"claude", label:"Claude research", desc:"Web search, then bio and graded collecting categories"},
   {k:"news", label:"The desk's stories", desc:"Everything pulled about them so far"},
   {k:"rules", label:"Keyword rules", desc:"Turn the findings into tags (no AI)"}
 ];
@@ -1001,7 +1009,7 @@ function renderProfile(id){
       </div>
       <div class="nw-legend"><span><i style="background:var(--t3-soft);border:1px solid var(--t3)"></i>${tierName(3)} from $5M</span><span><i style="background:var(--t2-soft);border:1px solid var(--t2)"></i>${tierName(2)} from $50M</span><span><i style="background:var(--t1-soft);border:1px solid var(--t1)"></i>${tierName(1)} from $500M</span></div>
     </div>
-    <p class="claude-note">${p.worth==null?`No net worth on record, so the tier bar can't be checked. ${t.unknown.length?`Evidence found for ${t.unknown.map(x=>x.label).join(", ")}.`:"No collecting evidence found yet."}`:t.collecting.length?`Strongest fit: ${strongest.join(", ")} (${esc(TIERS[t.collecting[0].tier].label.toLowerCase())}). ${t.collecting.length} collecting tag${t.collecting.length===1?" clears":"s clear"} the net-worth bar at ${money(p.worth)}.`:t.below.length?`Collecting interests found, but none clear the net-worth bar at ${money(p.worth)} yet.`:`No collecting evidence found in free sources yet.`}${t.below.length?` ${t.below.map(x=>x.label).join(", ")} ${t.below.length===1?"has":"have"} evidence but sit${t.below.length===1?"s":""} below the bar for ${t.below.length===1?"its":"their"} tier.`:""} <span class="note">(keyword rules, no AI)</span></p>
+    <p class="claude-note">${p.worth==null?`No net worth on record, so the tier bar can't be checked. ${t.unknown.length?`Evidence found for ${t.unknown.map(x=>x.label).join(", ")}.`:"No collecting evidence found yet."}`:t.collecting.length?`Strongest fit: ${strongest.join(", ")} (${esc(TIERS[t.collecting[0].tier].label.toLowerCase())}). ${t.collecting.length} collecting tag${t.collecting.length===1?" clears":"s clear"} the net-worth bar at ${money(p.worth)}.`:t.below.length?`Collecting interests found, but none clear the net-worth bar at ${money(p.worth)} yet.`:`No collecting evidence found in free sources yet.`}${t.below.length?` ${t.below.map(x=>x.label).join(", ")} ${t.below.length===1?"has":"have"} evidence but sit${t.below.length===1?"s":""} below the bar for ${t.below.length===1?"its":"their"} tier.`:""} <span class="note">(${p.claude_bio?"keyword rules and Claude":"keyword rules, no AI"})</span></p>
     <div class="tag-group"><h5>Collecting</h5><div class="tag-list">${shownTags(t).map(row).join("")||`<p class="note">${p.worth!=null&&t.below.length?"None clear the bar.":"No collecting evidence found."}</p>`}</div></div>
     ${t.below.length?`<div class="tag-group"><h5>Evidence below the net-worth bar</h5><div class="tag-list">${t.below.map(x=>`<div class="tag-row"><div><span class="tag below">${esc(x.label)}</span></div><div class="why">Needs ${money(TIERS[x.tier].min)} for ${esc(TIERS[x.tier].label.toLowerCase())} · ${esc(x.why||"")}</div></div>`).join("")}</div></div>`:""}
     <div class="tag-group"><h5>Wealth and affiliation</h5><div class="tag-list">${t.markers.map(row).join("")||`<p class="note">None found.</p>`}</div></div>

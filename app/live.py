@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import config, db, edgar, enrich, museums, rtb
+from . import claude_research, config, db, edgar, enrich, museums, rtb
 from .enrich import name_key
 
 log = logging.getLogger(__name__)
@@ -304,7 +304,7 @@ def fetch_sources(name):
 MUSEUM_SRC = {"The Met": "met", "Cleveland Museum of Art": "cleveland", "Harvard Art Museums": "harvard"}
 
 
-def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=None):
+def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=None, cr=None):
     ham = ham or {"credits": [], "error": None if config.HARVARD_API_KEY else "Not set up (add HARVARD_API_KEY to .env)"}
     news = " ".join(story_texts)
     bio = " ".join(filter(None, [wiki.get("bio"), wiki.get("description"), " ".join(wiki.get("occupations") or [])])) if wiki.get("found") else ""
@@ -355,8 +355,20 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
         if org.get("name") and org.get("title"):
             tags.append(["aff", f"{org['title']}, {org['name']}", ["forbes"]])
 
-    # Collecting categories: museum departments first (strongest evidence), then text.
+    # Collecting categories: Claude's graded research first (when on), then museum departments, then text.
     by_cat = {}
+    cr = claude_research.cached(name) if cr is None else cr
+    for c in (cr or {}).get("categories") or []:
+        srcs = {"claude"}
+        if any(re.search(r"instagram|\bx\b|twitter", s, re.I) for s in c.get("sources") or []):
+            srcs.add("social")
+        by_cat.setdefault(c["key"], {"src": set(), "why": []})
+        by_cat[c["key"]]["src"] |= srcs
+        by_cat[c["key"]]["why"].append(f"{c['level'].capitalize()}: {c.get('evidence', '')}")
+        if c["level"] == "active":
+            tags.append(["aff", f"Active collector: {claude_research.CATEGORY_LABELS.get(c['key'], c['key'])}", sorted(srcs)])
+    for m in (cr or {}).get("markers") or []:
+        tags.append([m["kind"], m["label"][:80], ["claude"]])
     for c in credits:
         cat = museums.category_for(c.get("department"))
         if cat:
@@ -370,7 +382,7 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
                 by_cat[cat]["src"].add(src)
                 by_cat[cat]["why"].append(why)
     for cat, v in by_cat.items():
-        tags.append([cat, sorted(v["src"]), "; ".join(dict.fromkeys(v["why"]))[:140]])
+        tags.append([cat, sorted(v["src"]), "; ".join(dict.fromkeys(v["why"]))[:280]])
 
     # Affiliation markers.
     for kind in ("donor", "lender"):
@@ -405,6 +417,21 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
         find["forbes"] = ["Not on the Forbes billionaires list (or name did not match)"] if config.RTB_ENABLED else ["Turned off (RTB_ENABLED=false)"]
     find["news"] = [f"{len(story_texts)} stor{'y' if len(story_texts) == 1 else 'ies'} on file"] if story_texts else ["No stories pulled for this name"]
     find["rules"] = [f"{len(tags)} tags from keyword rules (no AI)"]
+    if cr:
+        soc = cr.get("social") or {}
+        acct = soc.get("accounts") or {}
+        handles = ", ".join(f"{'Instagram' if k == 'instagram' else 'X'} @{v}" for k, v in acct.items())
+        find["social"] = ([f"{handles}: read {soc.get('scanned', 0)} posts, {soc.get('matched', 0)} mention collectibles"]
+                          if handles else [soc.get("note") or "No Instagram or X account on Wikidata"])
+        cats = cr.get("categories") or []
+        act = sum(1 for c in cats if c["level"] == "active")
+        find["claude"] = [f"Failed, retried tomorrow: {cr['error']}"] if cr.get("error") else [f"{len(cats)} categories with evidence ({act} active, {len(cats) - act} reported)",
+                          f"{len(cr.get('web_sources') or [])} web sources read; bio written from the records",
+                          f"Model {cr.get('model')}, checked {str(cr.get('checked_at'))[:10]}"]
+    else:
+        off = "Off: needs ANTHROPIC_API_KEY and FREE_APIS_ONLY=false" if not config.USE_CLAUDE else "Queued: runs in the background"
+        find["social"] = [off if not config.SCRAPECREATORS_API_KEY or not config.USE_CLAUDE else "Queued: runs in the background"]
+        find["claude"] = [off]
 
     return {
         "bio": wiki.get("bio") if wiki.get("found") else None,
@@ -413,6 +440,8 @@ def build_tags(name, wiki, met, cma, story_texts, ham=None, sec=None, forbes=Non
         "wikipedia_url": wiki.get("wikipedia_url"),
         "worth": worth, "worthLabel": worth_label, "worthSource": worth_src,
         "find": find, "tags": tags, "credits": credits[:8],
+        "claude_bio": (cr or {}).get("bio") or None,
+        "claude_sources": (cr or {}).get("web_sources") or [],
     }
 
 
@@ -450,6 +479,8 @@ def profile_for_name(name):
     if not config.DEMO_MODE:
         enrich.profile(name, retry_miss=True)      # typed by hand: never trust an old "not found"
         fetch_sources(name)
+        if claude_research.enabled():
+            claude_research.research(name, texts)
     prof = profile_from_cache(name, texts) or build_tags(name, {"found": False}, {"credits": []}, {"credits": []}, texts, None)
     base = people.get(pid, {"name": display_name(name), "role": "Entered by hand", "signal": "buy"})
     if base["name"] == base["name"].lower():
@@ -470,12 +501,33 @@ def _bio_due():
     return [p["name"] for p in people.values() if p["signal"] == "consign" and p.get("wiki_pending")]
 
 
+def _research_due():
+    """Profiled buy-signal people without fresh Claude research, within today's cap."""
+    if not claude_research.enabled():
+        return []
+    room = config.RESEARCH_PER_DAY - claude_research.done_today()
+    if room <= 0:
+        return []
+    stories, people = stories_and_people()
+    due = []
+    for pid, p in people.items():
+        if p["signal"] == "buy" and not p.get("pending"):
+            hit = claude_research.cached(p["name"])
+            if not hit or not claude_research._fresh(hit):
+                due.append((p["name"], [f"{s['headline']}. {s['summary']}" for s in stories if s["person"] == pid]))
+    return due[:room]
+
+
 def _worker():
     while True:
         try:
+            if config.USE_CLAUDE:
+                claude_research.clean_names()
             for name in _due()[:config.PROFILES_PER_PULL]:
                 fetch_sources(name)
                 time.sleep(1)       # be polite to free public APIs
+            for name, texts in _research_due():
+                claude_research.research(name, texts)
             for name in _bio_due()[:config.PROFILES_PER_PULL]:
                 enrich.profile(name)
                 time.sleep(1)

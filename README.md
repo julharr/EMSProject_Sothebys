@@ -34,6 +34,14 @@ without spending requests. "Pull now" simulates the next pull.
     their net worth. Checked every 10 minutes, with the last 3 days of filings read on first start.
     The SEC asks for an email in the User-Agent, so set `CONTACT=you@example.com` in `.env`.
 
+  **Optional, paid: Claude research.** With `ANTHROPIC_API_KEY` set and `FREE_APIS_ONLY=false`, Claude
+  (Haiku 5.5 unless `CLAUDE_MODEL` says otherwise) also cleans up the names pulled from older articles, writes a
+  short factual bio for each buy-signal person, and grades collecting categories as **active** (their own posts or
+  words, recent) or **reported** (press says so). It reads the person's own Instagram and X posts that mention
+  collectibles (via Scrape Creators, `SCRAPECREATORS_API_KEY`; accounts are taken only from Wikidata, never
+  guessed) and runs a few web searches. Brand deals and endorsements never count. About $0.03–0.06 a person;
+  `RESEARCH_PER_DAY` caps background research (`app/claude_research.py`).
+
   To see whether each free source answers from your computer (without using NewsAPI requests), run
   `python3 -m app.check_sources`.
 

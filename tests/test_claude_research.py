@@ -1,0 +1,105 @@
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace as NS
+from unittest import mock
+
+os.environ.setdefault("DB_PATH", os.path.join(tempfile.mkdtemp(), "test.db"))
+os.environ.setdefault("NEWSAPI_KEY", "test-key")
+
+from app import claude_research as cr, config, db, enrich, live  # noqa: E402
+
+
+def text_msg(text, stop="end_turn", citations=()):
+    return NS(stop_reason=stop, content=[NS(type="text", text=text, citations=list(citations))],
+              usage=NS(input_tokens=1000, output_tokens=200))
+
+
+class ClaudeResearchTests(unittest.TestCase):
+    def setUp(self):
+        db.init()
+        self.on = mock.patch.multiple(config, USE_CLAUDE=True, CLAUDE_RESEARCH=True, SCRAPECREATORS_API_KEY="k",
+                                      SOCIAL_PAGES=2, RESEARCH_WEB_SEARCHES=2, CLAUDE_MODEL="claude-haiku-5-5")
+        self.on.start()
+        self.addCleanup(self.on.stop)
+
+    def test_wikidata_social_accounts(self):
+        claims = {"P2003": [{"mainsnak": {"datavalue": {"value": "kingjames"}}}],
+                  "P2002": [{"mainsnak": {"datavalue": {"value": "KingJames"}}}]}
+        self.assertEqual(enrich._socials(claims), {"instagram": "kingjames", "x": "KingJames"})
+
+    def test_social_posts_keeps_only_collecting_posts_and_needs_a_wikidata_account(self):
+        db.put_person("lena stroud", {"name": "Lena Stroud", "found": True, "socials": {"instagram": "lenastroud"}})
+        page = {"items": [{"code": "A1", "taken_at": 1790000000, "caption": {"text": "Added another beauty to my collection: a 1962 Ferrari"}},
+                          {"code": "B2", "taken_at": 1790000100, "caption": {"text": "Great practice today"}}],
+                "more_available": False}
+        with mock.patch.object(cr, "_sc_get", return_value=page) as g:
+            out = cr.social_posts("Lena Stroud")
+        self.assertEqual(g.call_args.args[0], "/v2/instagram/user/posts")
+        self.assertEqual(out["scanned"], 2)
+        self.assertEqual([p["url"] for p in out["posts"]], ["https://www.instagram.com/p/A1/"])
+        db.put_person("ivo kade", {"name": "Ivo Kade", "found": True, "socials": {}})
+        with mock.patch.object(cr, "_sc_get", side_effect=AssertionError("no account, no call")):
+            self.assertEqual(cr.social_posts("Ivo Kade")["posts"], [])
+
+    def test_research_grades_categories_and_feeds_the_profile(self):
+        db.put_person("nora vale", {"name": "Nora Vale", "found": True, "bio": "Nora Vale is an investor.", "socials": {}})
+        verdict = {"bio": "Nora Vale is a New York investor who collects watches and wine.",
+                   "categories": [{"key": "watches", "level": "active", "evidence": "Posted her Patek purchase, 2026.", "sources": ["Instagram"]},
+                                  {"key": "wine", "level": "reported", "evidence": "Profiled as a Burgundy collector, 2021.", "sources": ["https://example.com/wine"]}],
+                   "markers": [{"kind": "aff", "label": "Consigned through Christie's (2025)", "source": "https://example.com/c"}]}
+        client = mock.Mock()
+        client.beta.messages.create.side_effect = [
+            text_msg("searching", stop="pause_turn"),
+            text_msg("She is a reported Burgundy collector.", citations=[NS(url="https://example.com/wine")]),
+            text_msg(json.dumps(verdict))]
+        with mock.patch.object(cr, "_client", return_value=client):
+            out = cr.research("Nora Vale", ["Nora Vale sells $40M stake"])
+        calls = client.beta.messages.create.call_args_list
+        self.assertEqual(calls[0].kwargs["tools"][0]["type"], "web_search_20250305")   # Haiku: basic web search
+        self.assertEqual(calls[1].kwargs["messages"][1]["role"], "assistant")          # paused turn sent back
+        self.assertNotIn("fallbacks", calls[2].kwargs)
+        self.assertEqual(out["web_sources"], ["https://example.com/wine"])
+
+        prof = live.build_tags("Nora Vale", db.get_person("nora vale"), {"credits": []}, {"credits": []}, [], sec=[], forbes={})
+        self.assertEqual(prof["claude_bio"], verdict["bio"])
+        cats = {t[0]: t for t in prof["tags"] if t[0] not in ("wealth", "aff")}
+        self.assertEqual(cats["watches"][1], ["claude", "social"])
+        self.assertTrue(cats["wine"][2].startswith("Reported:"))
+        labels = [t[1] for t in prof["tags"] if t[0] in ("wealth", "aff")]
+        self.assertIn("Active collector: Watches", labels)
+        self.assertNotIn("Active collector: Wine & Spirits", labels)
+        self.assertIn("Consigned through Christie's (2025)", labels)
+
+        with mock.patch.object(cr, "_client", side_effect=AssertionError("cached")):
+            self.assertEqual(cr.research("Nora Vale"), out)
+
+    def test_failure_is_cached_for_a_day_not_retried_every_minute(self):
+        db.put_person("rex ford", {"name": "Rex Ford", "found": False})
+        client = mock.Mock()
+        client.beta.messages.create.side_effect = RuntimeError("boom")
+        with mock.patch.object(cr, "_client", return_value=client):
+            out = cr.research("Rex Ford")
+        self.assertIn("boom", out["error"])
+        self.assertTrue(cr._fresh(out))
+        prof = live.build_tags("Rex Ford", {"found": False}, {"credits": []}, {"credits": []}, [], sec=[], forbes={})
+        self.assertTrue(prof["find"]["claude"][0].startswith("Failed"))
+
+    def test_clean_names_fixes_stored_rules_stories(self):
+        pid = db.start_pull("everything")
+        db.insert_articles([{"url": "u-cash", "title": "Cash App Owner Block Sees Shares Jump", "description": "Jack Dorsey...",
+                             "event_type": "Liquidity Event", "event_confidence": "medium", "classifier": "rules",
+                             "people": [{"name": "Cash App", "role": None}]}], pid)
+        with db.connect() as c:
+            aid = c.execute("SELECT id FROM articles WHERE url='u-cash'").fetchone()[0]
+        fixed = {"stories": [{"id": aid, "people": [{"name": "Jack Dorsey", "role": "co-founder"}]}]}
+        with mock.patch.object(cr, "_client"), mock.patch.object(cr, "_structured", return_value=(fixed, None)):
+            self.assertEqual(cr.clean_names(), 1)
+        art = db.get_article(aid)
+        self.assertEqual(art["people"][0]["name"], "Jack Dorsey")
+        self.assertEqual(art["classifier"], "rules+claude")       # the keyword refresh leaves it alone now
+
+
+if __name__ == "__main__":
+    unittest.main()
