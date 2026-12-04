@@ -973,7 +973,7 @@ async function buildProfile(){
   const name = typed || PEOPLE[pickId].name, run=++pbRun;
   $("#pbRun").disabled=true;
   $("#pbSources").innerHTML = STEPS.map(s=>`<div class="src run" id="src-${s.k}"><span class="dot"></span><div><b>${s.label}</b><small>${s.desc}</small><div class="found"></div></div></div>`).join("");
-  $("#pbOut").innerHTML = `<p class="placeholder">Looking up ${esc(name)} on free sources…</p>`;
+  $("#pbOut").innerHTML = `<p class="placeholder">Looking up ${esc(name)}…</p>`;
   let res;
   try{ const r=await fetch("/api/live/profile",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})}); res=await r.json(); if(!r.ok) throw new Error(res.error||"Lookup failed"); }
   catch(e){ if(run===pbRun){ $("#pbOut").innerHTML=`<p class="placeholder">${esc(e.message||"Lookup failed. Is the server running?")}</p>`; $("#pbRun").disabled=false; } return; }
