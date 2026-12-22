@@ -1,0 +1,94 @@
+SIGNAL DESK: BUILD GUIDE FOR SOTHEBY'S
+Repository: https://github.com/julharr/EMSProject_Sothebys (branch: claude/determined-pasteur-czcaak)
+Stack: Python 3.11+, Flask, SQLite, a single-page web app (HTML/JavaScript). Python dependencies: flask, requests, anthropic.
+
+
+SECTION 1. DATA SOURCES AND ACCOUNTS
+
+Source | What it provides | Link | Key needed | Cost
+NewsAPI | News articles, pulled every 30 minutes | https://newsapi.org | Yes | $______ /month
+SEC EDGAR (Form 4) | Insider stock sales of $5M+ | https://www.sec.gov/search-filings/edgar-application-programming-interfaces | No (contact email in request header) | Free
+Wikipedia / Wikidata | Bio, family, net worth, official social accounts | https://www.mediawiki.org/wiki/API:Main_page and https://www.wikidata.org/wiki/Wikidata:Data_access | No | Free
+Forbes billionaires (rtb-api) | Net worth, rank, residence, title | https://github.com/komed3/rtb-api | No | Free (Forbes data license needed for commercial use: $______)
+The Met Open Access | Museum credit lines (donors, lenders) | https://github.com/metmuseum/openaccess | No | Free
+Cleveland Museum of Art | Museum credit lines | https://openaccess-api.clevelandart.org | No | Free
+Harvard Art Museums | Museum credit lines | https://harvardartmuseums.org/collections/api | Yes (free) | Free (non-commercial terms)
+Scrape Creators | Instagram and X posts | https://scrapecreators.com | Yes | $______ per ______ credits
+Anthropic Claude API | Story sorting, name cleanup, web search, bios, collecting tags | https://platform.claude.com | Yes | $______ per profile (our trial: about $0.40-0.50)
+
+Getting the Claude API key:
+1. Create an account at https://platform.claude.com. This is separate from a claude.ai subscription.
+2. Settings > Billing: add prepaid credits ($______ to start) and set a monthly spend limit.
+3. Settings: an organization admin must allow web search.
+4. API Keys > Create Key. Copy it once and store it in the secrets manager (or the .env file for a local test).
+5. Models used: claude-haiku-5-5 for sorting headlines (cheapest), claude-sonnet-5-5 for people research.
+
+Setup: clone the repository, run "pip install -r requirements.txt", copy .env.example to .env, add the keys, run "python -m app.met_local" once, then "python server.py" (opens at http://localhost:5050). "python -m app.check_sources" confirms every source is reachable.
+
+
+SECTION 2. HOW IT WORKS
+
+1. Collect. Every 30 minutes the desk pulls wealth-related news from NewsAPI using a fixed search query. Every 10 minutes it reads new SEC Form 4 filings and keeps insider sales of $5M or more.
+
+2. Sort. Claude (Haiku) reads each story, names the people in it, and decides the signal type:
+   - Consignment signal: something may come to market (estate, inheritance, divorce, debt, collection or property sale).
+   - Buy signal: someone has new money (IPO, company or share sale, funding round, new billionaire, major purchase).
+   - Noise: discarded.
+   Without Claude, keyword rules do the same job at no cost.
+
+3. Clean up. Name variants of one person are merged ("Jensen H. Huang" and "Jensen Huang"). Names that turn out to be companies are dropped. Stories about the same person on the same day are merged into one story with links to every article.
+
+4. Consignment path. The desk records the item, the person and a short Wikipedia bio, then stops. The specialist owns the relationship.
+
+5. Buy path (Profile builder). For each buyer the desk gathers:
+   - Free records: Wikipedia/Wikidata, the Forbes list, SEC holdings, museum credit lines.
+   - Social: the person's own Instagram and X posts (accounts taken only from Wikidata, never guessed), filtered to posts that mention collectibles.
+   - Web: six Claude web searches (broad, then watches, wine, art and cars, then auction-house links).
+   Claude (Sonnet) then writes a short bio and grades each collecting category: Active, Proven, Reported (single source) or Brand deal, each with its evidence and sources. Net worth (Forbes first, then Wikidata, then SEC holdings) decides which tier of categories applies: $500M+ fine art, $50M+ major collecting, $5M+ luxury.
+
+6. Act. Associates review leads in the feed, see which people suit upcoming Sotheby's sales (calendar), move them through a pipeline (Tracking > Handed off to specialist > Contacted), and export them to CSV for the CRM.
+
+Results are cached: each person is researched once every 30 days, and failures are retried the next day.
+
+
+SECTION 3. TECHNICAL STRUCTURE
+
+Backend modules (app/):
+Module | Input | Output
+newsapi_client.py, pipeline.py | NewsAPI key, search query, schedule | New article rows (title, description, source, URL, date)
+edgar.py | SEC Atom feed and daily index | Insider-sale stories; insider table (person, company, role, sale value, holdings value)
+classifier.py, taxonomy.py, names.py | Article title and description | Signal type, confidence, tags, people [{name, role}]
+claude_research.py (clean_names) | Stored keyword-sorted stories | Corrected people lists
+enrich.py | Person name | Wikipedia bio, Wikidata facts, family, net worth, Instagram/X handles
+rtb.py | Person name | Forbes rank, net worth, residence, title
+museums.py, met_local.py | Person name | Museum credit lines with department and kind (donor or lender)
+claude_research.py (research) | Everything above, plus social posts and web search | Bio; categories [{key, level, proof, evidence, sources}]; markers (auction-house, museum-board or close-collector links)
+live.py | Database | The stories and people sent to the web app (below)
+server.py | HTTP requests | The four API endpoints (below)
+
+Storage (SQLite, signals.db): pulls; articles; people (a cache keyed by name, with prefixes for each source: "met:", "rtb:", "social:", "cr:" and so on); sec_seen; sec_insiders; rtb_index; met_objects (with a full-text index).
+
+API endpoints:
+- GET /api/live returns {stories[], people{}, stats}
+- GET /api/status returns pull status and the NewsAPI quota used
+- POST /api/live/profile, given {name}, returns {id, person}, researching the person if needed
+- POST /api/pull runs a news pull now
+
+Data shapes:
+- Story: id, pulled, published, signal (buy or consign), event, person (id), headline, summary, source, url, item (consignment only), articles[] (every merged article: headline, source, url, time).
+- Person: name, role, signal, bio (Claude or Wikipedia), bio_facts, worth, worthLabel, worthSource, tags[], find{} (what each source returned), credits[].
+- Tags: a collecting tag is [category, [sources], evidence]; a marker is ["wealth" or "aff", label, [sources]].
+
+Pages (static/live/index.html):
+Page | Takes in | Outputs
+Overview | Stories and people | Daily brief, counts, newest consignment signals, strongest buyers, tag totals (each total links to a filtered feed)
+Signal feed | Stories, plus filters (signal type, source, tag, search) | Story rows; bulk add to pipeline or export
+Pipeline | People the user tracks (browser storage) | Cards by stage: Tracking, Handed off to specialist, Contacted
+Calendar | Sotheby's events (built in, or uploaded as CSV) and people | Month view; for each event, ranked buyers (by matching categories, net-worth tier and location) and consignment leads whose items fit
+Profile builder | A person from the feed, or a typed name (POST /api/live/profile) | Each source's findings, bio, net-worth tier, collecting tags with evidence, affiliations
+Export | People the user selects | CSV: name, role, signal, net worth and its source, bio, latest story and links, past stories, tags
+Methods & data | Built-in reference | Sources, tiers and rules
+
+Operations: "python -m app.claude_research --people N" (research now), "--report" (summary and failures), "--person NAME" (everything saved for one person), "--redo NAME", "--clear". Tests: "python -m unittest discover -s tests".
+
+Before production: run behind company sign-on on an internal server; move to Postgres and keep the pipeline and export in the database rather than the browser; keep keys in a secrets manager; replace the CSV export with a direct CRM integration; clear licensing for Forbes data, Harvard data and social media collection; agree a data retention policy.
